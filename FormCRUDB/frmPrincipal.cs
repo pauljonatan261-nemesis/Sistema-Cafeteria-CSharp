@@ -13,70 +13,77 @@ namespace FormCRUDB
             InitializeComponent();
         }
 
-        // Método genérico para incrustar un formulario dentro del panel central
         private void AbrirFormularioHijo(Form formularioHijo, string titulo)
         {
-            // Si ya hay un formulario abierto, se cierra para liberar memoria
             if (formularioActivo != null)
             {
                 formularioActivo.Close();
             }
 
             formularioActivo = formularioHijo;
-            formularioHijo.TopLevel = false; // Indica que no es una ventana independiente
-            formularioHijo.FormBorderStyle = FormBorderStyle.None; // Quita la barra de título del hijo
-            formularioHijo.Dock = DockStyle.Fill; // Lo estira para llenar todo el panel
+            formularioHijo.TopLevel = false;
+            formularioHijo.FormBorderStyle = FormBorderStyle.None;
+            formularioHijo.Dock = DockStyle.Fill;
 
             panelContenedor.Controls.Add(formularioHijo);
             panelContenedor.Tag = formularioHijo;
             formularioHijo.BringToFront();
             formularioHijo.Show();
 
-            lblTituloForm.Text = titulo; // Cambia el título de la barra superior
+            lblTituloForm.Text = titulo;
+        }
+
+        public void MostrarPantallaInicio()
+        {
+            if (formularioActivo != null)
+            {
+                formularioActivo.Close();
+                formularioActivo = null;
+            }
+
+            lblTituloForm.Text = "Sistema de Gestión de Cafetería";
         }
 
         // --- EVENTOS DE LOS BOTONES DEL MENÚ LATERAL ---
 
         private void btnVentas_Click(object sender, EventArgs e)
         {
-            // AbrirFormularioHijo(new FormVentas(), "Punto de Venta - Pedidos");
-        }
-
-        private void btnInventario_Click(object sender, EventArgs e)
-        {
-            // Carga tu Form1 (el CRUD que acabas de programar)
-            AbrirFormularioHijo(new frmProductos(), "Gestión de Productos e Inventario");
-        }
-
-        private void btnCocina_Click(object sender, EventArgs e)
-        {
-            // AbrirFormularioHijo(new FormCocina(), "Comandos y Pedidos de Barista");
-        }
-
-        private void btnCierre_Click(object sender, EventArgs e)
-        {
-            // AbrirFormularioHijo(new FormCierreCaja(), "Cierre de Caja y Arqueo");
-        }
-
-        private void btnCerrarSesion_Click(object sender, EventArgs e)
-        {
-            this.Close(); // Cierra el dashboard
+            AbrirFormularioHijo(new FormVentas(), "Punto de Venta - Registrador de Pedidos");
         }
 
         private void btnVenta_Click(object sender, EventArgs e)
         {
-            // Crea una nueva instancia de FormVentas y la inserta en el panel central
             AbrirFormularioHijo(new FormVentas(), "Punto de Venta - Registrador de Pedidos");
+        }
+
+        private void btnInventario_Click(object sender, EventArgs e)
+        {
+            AbrirFormularioHijo(new Form1(), "Gestión de Productos e Inventario");
         }
 
         private void btnInventarioProductos_Click(object sender, EventArgs e)
         {
-            AbrirFormularioHijo(new frmProductos(), "Gestión de Productos e Inventario");
+            AbrirFormularioHijo(new Form1(), "Gestión de Productos e Inventario");
+        }
+
+        private void btnCocina_Click(object sender, EventArgs e)
+        {
+            AbrirFormularioHijo(new FormCocina(), "Cocina (Barista) - Pedidos Pendientes");
+        }
+
+        private void btnCierre_Click(object sender, EventArgs e)
+        {
+            AbrirFormularioHijo(new FormCierreCaja(), "Cierre de Caja y Gestión de Clientes");
+        }
+
+        private void btnCerrarSesion_Click(object sender, EventArgs e)
+        {
+            this.Close();
         }
 
         private void btnSesionFuera_Click(object sender, EventArgs e)
         {
-            this.Close(); // Cierra el dashboard y vuelve al login
+            this.Close();
         }
     }
 }

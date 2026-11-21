@@ -74,19 +74,17 @@
     <Compile Include="FormVentas.Designer.cs">
       <DependentUpon>FormVentas.cs</DependentUpon>
     </Compile>
-    <Compile Include="..\..\..\..\Downloads\frmPrincipal.cs">
-      <Link>frmPrincipal.cs</Link>
-      <SubType>Form</SubType>
-    </Compile>
-    <Compile Include="..\..\..\..\Downloads\frmPrincipal.Designer.cs">
-      <DependentUpon>frmPrincipal.cs</DependentUpon>
-      <Link>frmPrincipal.Designer.cs</Link>
-    </Compile>
     <Compile Include="frmBienvenida.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="frmBienvenida.Designer.cs">
       <DependentUpon>frmBienvenida.cs</DependentUpon>
+    </Compile>
+    <Compile Include="frmPrincipal.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="frmPrincipal.Designer.cs">
+      <DependentUpon>frmPrincipal.cs</DependentUpon>
     </Compile>
     <Compile Include="frmTicket.cs">
       <SubType>Form</SubType>
@@ -104,10 +102,6 @@
     </EmbeddedResource>
     <EmbeddedResource Include="FormVentas.resx">
       <DependentUpon>FormVentas.cs</DependentUpon>
-    </EmbeddedResource>
-    <EmbeddedResource Include="..\..\..\..\Downloads\frmPrincipal.resx">
-      <DependentUpon>frmPrincipal.cs</DependentUpon>
-      <Link>frmPrincipal.resx</Link>
     </EmbeddedResource>
     <EmbeddedResource Include="frmBienvenida.resx">
       <DependentUpon>frmBienvenida.cs</DependentUpon>
