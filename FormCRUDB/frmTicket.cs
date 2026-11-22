@@ -11,6 +11,7 @@ namespace FormCRUDB
         {
             InitializeComponent();
             ConstruirVistaTicket(detalleCarrito, totalCobrar);
+            TemaCafeteria.AplicarTema(this);
         }
 
         private void ConstruirVistaTicket(DataTable detalle, decimal total)

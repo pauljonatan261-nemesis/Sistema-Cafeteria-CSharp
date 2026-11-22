@@ -14,7 +14,9 @@ namespace FormCRUDB
     {
         public frmBienvenida()
         {
+            //Se aplica el tema al incio de la aplicación, antes de que se muestre la pantalla de bienvenida
             InitializeComponent();
+            TemaCafeteria.AplicarTema(this);
         }
 
         private void timerCarga_Tick(object sender, EventArgs e)
