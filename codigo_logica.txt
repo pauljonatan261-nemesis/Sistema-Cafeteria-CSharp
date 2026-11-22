@@ -1,0 +1,1705 @@
+﻿
+=== App.config ===
+
+<?xml version="1.0" encoding="utf-8" ?>
+<configuration>
+    <startup> 
+        <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.7.2" />
+    </startup>
+    <connectionStrings>
+        <add name="CafeteriaDB" 
+             connectionString="Server=LAPTOP-4J36LTQN\SQLEXPRESS;Database=CafeteriaDB;Trusted_Connection=True;" 
+             providerName="System.Data.SqlClient" />
+    </connectionStrings>
+</configuration>
+
+=== CajaClientesDAL.cs ===
+
+using System;
+using System.Data;
+using System.Data.SqlClient;
+
+namespace FormCRUDB
+{
+    public class CajaClientesDAL
+    {
+        // ==========================================
+        // 1. MÉTODOS PARA CIERRE DE CAJA (Tabla Pagos)
+        // ==========================================
+        public static DataTable ObtenerPagosPorFecha(DateTime fecha)
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = @"SELECT pg.Id_pago AS [Pago #],
+                                      pg.Id_pedido AS [Pedido #],
+                                      c.Nombre + ' ' + c.Apellido AS Cliente,
+                                      pg.Metodo_pago AS [Método],
+                                      pg.Monto_pagado AS Monto,
+                                      p.Estado_pedido AS [Estado Orden]
+                               FROM Pagos pg
+                               INNER JOIN Pedidos p ON pg.Id_pedido = p.Id_pedido
+                               INNER JOIN Clientes c ON p.Id_cliente = c.Id_cliente
+                               WHERE pg.Fecha_pago = @Fecha
+                               ORDER BY pg.Id_pago DESC";
+
+                using (SqlCommand cmd = new SqlCommand(sql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@Fecha", fecha.Date);
+                    SqlDataAdapter da = new SqlDataAdapter(cmd);
+                    da.Fill(dt);
+                }
+            }
+            return dt;
+        }
+
+        // ==========================================
+        // 2. MÉTODOS PARA CLIENTES Y SP HISTORIAL
+        // ==========================================
+        public static DataTable ListarClientes()
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = "SELECT Id_cliente AS ID, Nombre, Apellido, Telefono AS Teléfono, Direccion AS Dirección FROM Clientes";
+                SqlDataAdapter da = new SqlDataAdapter(sql, conn);
+                da.Fill(dt);
+            }
+            return dt;
+        }
+
+        public static bool AgregarCliente(string nombre, string apellido, string telefono, string direccion)
+        {
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                conn.Open();
+
+                // Calculamos el siguiente ID porque Clientes no tiene IDENTITY en SQL
+                int nuevoId = 1;
+                using (SqlCommand cmdId = new SqlCommand("SELECT ISNULL(MAX(Id_cliente), 0) + 1 FROM Clientes", conn))
+                {
+                    nuevoId = Convert.ToInt32(cmdId.ExecuteScalar());
+                }
+
+                string sql = @"INSERT INTO Clientes (Id_cliente, Nombre, Apellido, Telefono, Direccion)
+                               VALUES (@Id, @Nombre, @Apellido, @Telefono, @Direccion)";
+                using (SqlCommand cmd = new SqlCommand(sql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@Id", nuevoId);
+                    cmd.Parameters.AddWithValue("@Nombre", nombre);
+                    cmd.Parameters.AddWithValue("@Apellido", apellido);
+                    cmd.Parameters.AddWithValue("@Telefono", telefono);
+                    cmd.Parameters.AddWithValue("@Direccion", string.IsNullOrWhiteSpace(direccion) ? (object)DBNull.Value : direccion);
+                    return cmd.ExecuteNonQuery() > 0;
+                }
+            }
+        }
+
+        public static bool ActualizarCliente(int idCliente, string nombre, string apellido, string telefono, string direccion)
+        {
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = @"UPDATE Clientes 
+                               SET Nombre = @Nombre, Apellido = @Apellido, Telefono = @Telefono, Direccion = @Direccion 
+                               WHERE Id_cliente = @Id";
+                using (SqlCommand cmd = new SqlCommand(sql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@Id", idCliente);
+                    cmd.Parameters.AddWithValue("@Nombre", nombre);
+                    cmd.Parameters.AddWithValue("@Apellido", apellido);
+                    cmd.Parameters.AddWithValue("@Telefono", telefono);
+                    cmd.Parameters.AddWithValue("@Direccion", string.IsNullOrWhiteSpace(direccion) ? (object)DBNull.Value : direccion);
+                    conn.Open();
+                    return cmd.ExecuteNonQuery() > 0;
+                }
+            }
+        }
+
+        // Ejecuta el Procedimiento Almacenado sp_ObtenerPedidosPorCliente
+        public static DataTable ObtenerPedidosPorCliente(int idCliente)
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                using (SqlCommand cmd = new SqlCommand("sp_ObtenerPedidosPorCliente", conn))
+                {
+                    cmd.CommandType = CommandType.StoredProcedure;
+                    cmd.Parameters.AddWithValue("@p_Id_cliente", idCliente);
+                    SqlDataAdapter da = new SqlDataAdapter(cmd);
+                    da.Fill(dt);
+                }
+            }
+            return dt;
+        }
+    }
+}
+
+=== CocinaDAL.cs ===
+
+using System;
+using System.Data;
+using System.Data.SqlClient;
+
+namespace FormCRUDB
+{
+    public class CocinaDAL
+    {
+        // Obtiene todos los pedidos en estado 'Pendiente' con el nombre del cliente
+        public static DataTable ObtenerPedidosPendientes()
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = @"SELECT p.Id_pedido AS [Pedido #], 
+                                      c.Nombre + ' ' + c.Apellido AS Cliente, 
+                                      p.Fecha_pedido AS Fecha, 
+                                      p.Estado_pedido AS Estado
+                               FROM Pedidos p
+                               INNER JOIN Clientes c ON p.Id_cliente = c.Id_cliente
+                               WHERE p.Estado_pedido = 'Pendiente'
+                               ORDER BY p.Id_pedido ASC";
+
+                SqlDataAdapter da = new SqlDataAdapter(sql, conn);
+                da.Fill(dt);
+            }
+            return dt;
+        }
+
+        // Obtiene los productos y cantidades de un pedido específico
+        public static DataTable ObtenerDetallePedido(int idPedido)
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = @"SELECT pr.Producto, 
+                                      dp.Cantidad AS Cant, 
+                                      pr.Categoria AS Categoría
+                               FROM Detalle_Pedido dp
+                               INNER JOIN Productos pr ON dp.Id_producto = pr.Id
+                               WHERE dp.Id_pedido = @Id_pedido";
+
+                using (SqlCommand cmd = new SqlCommand(sql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@Id_pedido", idPedido);
+                    SqlDataAdapter da = new SqlDataAdapter(cmd);
+                    da.Fill(dt);
+                }
+            }
+            return dt;
+        }
+
+        // Cambia el estado del pedido a 'Entregado'
+        public static bool MarcarComoEntregado(int idPedido)
+        {
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = "UPDATE Pedidos SET Estado_pedido = 'Entregado' WHERE Id_pedido = @Id_pedido";
+                using (SqlCommand cmd = new SqlCommand(sql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@Id_pedido", idPedido);
+                    conn.Open();
+                    return cmd.ExecuteNonQuery() > 0;
+                }
+            }
+        }
+
+        // Cancela el pedido y devuelve las unidades al stock de la tabla Productos
+        public static void CancelarPedido(int idPedido)
+        {
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                conn.Open();
+                SqlTransaction tx = conn.BeginTransaction();
+
+                try
+                {
+                    // 1. Devolver stock a Productos
+                    string sqlDevolverStock = @"UPDATE pr
+                                                SET pr.Cantidad = pr.Cantidad + dp.Cantidad
+                                                FROM Productos pr
+                                                INNER JOIN Detalle_Pedido dp ON pr.Id = dp.Id_producto
+                                                WHERE dp.Id_pedido = @Id_pedido";
+                    using (SqlCommand cmdStock = new SqlCommand(sqlDevolverStock, conn, tx))
+                    {
+                        cmdStock.Parameters.AddWithValue("@Id_pedido", idPedido);
+                        cmdStock.ExecuteNonQuery();
+                    }
+
+                    // 2. Actualizar estado a 'Cancelado'
+                    string sqlEstado = "UPDATE Pedidos SET Estado_pedido = 'Cancelado' WHERE Id_pedido = @Id_pedido";
+                    using (SqlCommand cmdEstado = new SqlCommand(sqlEstado, conn, tx))
+                    {
+                        cmdEstado.Parameters.AddWithValue("@Id_pedido", idPedido);
+                        cmdEstado.ExecuteNonQuery();
+                    }
+
+                    tx.Commit();
+                }
+                catch
+                {
+                    tx.Rollback();
+                    throw;
+                }
+            }
+        }
+    }
+}
+
+=== Conexion.cs ===
+
+using System.Configuration;
+using System.Data.SqlClient;
+
+namespace FormCRUDB
+{
+    public class Conexion
+    {
+        // Lee la cadena "CafeteriaDB" configurada en el App.config
+        private static string cadenaConexion = ConfigurationManager.ConnectionStrings["CafeteriaDB"].ConnectionString;
+
+        public static SqlConnection ObtenerConexion()
+        {
+            return new SqlConnection(cadenaConexion);
+        }
+    }
+}
+
+=== Form1.cs ===
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class Form1 : Form
+    {
+        // NO agregamos 'private DataGridView dgvProductos;' aquí para evitar conflictos con el Designer
+
+        public Form1()
+        {
+            InitializeComponent();
+            ConfigurarEstructuraTabla();
+        }
+
+        private void Form1_Load(object sender, EventArgs e)
+        {
+            
+            CargarProductos();
+        }
+
+        private void ConfigurarEstructuraTabla()
+        {
+            if (dgvProductos == null)
+            {
+                MessageBox.Show("El control dgvProductos es NULL. Verifica la propiedad Name en el Diseñador.", "Atención");
+                return;
+            }
+
+            // IMPORTANTE: Se quita DockStyle.Fill para evitar que la tabla se meta debajo de los botones
+            dgvProductos.Dock = DockStyle.None;
+
+            // Estilos de los Encabezados (Cabecera)
+            dgvProductos.EnableHeadersVisualStyles = false;
+            dgvProductos.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.EnableResizing;
+            dgvProductos.ColumnHeadersHeight = 35;
+            dgvProductos.ColumnHeadersVisible = true;
+
+            // Color visible para los encabezados
+            dgvProductos.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(50, 50, 50);
+            dgvProductos.ColumnHeadersDefaultCellStyle.ForeColor = Color.White;
+            dgvProductos.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+
+            // Apariencia general de las celdas
+            dgvProductos.BackgroundColor = Color.White;
+            dgvProductos.ForeColor = Color.Black;
+            dgvProductos.DefaultCellStyle.ForeColor = Color.Black;
+            dgvProductos.DefaultCellStyle.BackColor = Color.White;
+
+            // Configuración de comportamiento
+            dgvProductos.AllowUserToAddRows = false;
+            dgvProductos.ReadOnly = true;
+            dgvProductos.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            dgvProductos.MultiSelect = false;
+
+            // Generación de columnas
+            dgvProductos.AutoGenerateColumns = false;
+            dgvProductos.Columns.Clear();
+
+            dgvProductos.Columns.Add("Id", "ID");
+            dgvProductos.Columns.Add("Nombre", "Producto");
+            dgvProductos.Columns.Add("Precio", "Precio ($)");
+            dgvProductos.Columns.Add("Categoria", "Categoría");
+            dgvProductos.Columns.Add("Cantidad", "Cantidad");
+
+            // Anchos de columna
+            dgvProductos.Columns["Id"].Width = 60;
+            dgvProductos.Columns["Nombre"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+            dgvProductos.Columns["Precio"].Width = 100;
+            dgvProductos.Columns["Categoria"].Width = 140;
+            dgvProductos.Columns["Cantidad"].Width = 90;
+        }
+
+        public void CargarProductos()
+        {
+            if (dgvProductos == null) return;
+
+            try
+            {
+                dgvProductos.SelectionChanged -= dgvProductos_SelectionChanged;
+                dgvProductos.Rows.Clear();
+
+                List<Producto> lista = ProductoDAL.ObtenerProductos();
+
+                // Verificación de datos devueltos por la base de datos
+                if (lista == null || lista.Count == 0)
+                {
+                    MessageBox.Show("La consulta SQL no devolvió registros (lista vacía).", "Diagnóstico");
+                    return;
+                }
+
+                foreach (var p in lista)
+                {
+                    dgvProductos.Rows.Add(p.Id, p.Nombre, p.Precio.ToString("N2"), p.Categoria, p.Cantidad);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al cargar productos: " + ex.Message, "Error SQL", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                dgvProductos.SelectionChanged += dgvProductos_SelectionChanged;
+            }
+        }
+
+        private void LimpiarCampos()
+        {
+            txtProducto.Clear();
+            txtPrecio.Clear();
+            txtCategoria.Clear();
+            txtCantidad.Clear();
+            txtProducto.Focus();
+        }
+
+        private void btnAgregar_Click(object sender, EventArgs e)
+        {
+            if (ValidarCampos())
+            {
+                Producto p = new Producto
+                {
+                    Nombre = txtProducto.Text.Trim(),
+                    Precio = Convert.ToDecimal(txtPrecio.Text.Trim()),
+                    Categoria = txtCategoria.Text.Trim(),
+                    Cantidad = Convert.ToInt32(txtCantidad.Text.Trim())
+                };
+
+                if (ProductoDAL.AgregarProducto(p))
+                {
+                    MessageBox.Show("Producto agregado correctamente.", "Éxito", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    CargarProductos();
+                    LimpiarCampos();
+                }
+            }
+        }
+
+        private void btnEditar_Click(object sender, EventArgs e)
+        {
+            if (dgvProductos.CurrentRow == null)
+            {
+                MessageBox.Show("Seleccione un producto de la tabla para editar.", "Advertencia", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (ValidarCampos())
+            {
+                Producto p = new Producto
+                {
+                    Id = Convert.ToInt32(dgvProductos.CurrentRow.Cells["Id"].Value),
+                    Nombre = txtProducto.Text.Trim(),
+                    Precio = Convert.ToDecimal(txtPrecio.Text.Trim()),
+                    Categoria = txtCategoria.Text.Trim(),
+                    Cantidad = Convert.ToInt32(txtCantidad.Text.Trim())
+                };
+
+                if (ProductoDAL.ModificarProducto(p))
+                {
+                    MessageBox.Show("Producto actualizado correctamente.", "Éxito", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    CargarProductos();
+                    LimpiarCampos();
+                }
+            }
+        }
+
+        private void btnEliminar_Click(object sender, EventArgs e)
+        {
+            if (dgvProductos.CurrentRow == null)
+            {
+                MessageBox.Show("Seleccione un producto de la tabla para eliminar.", "Advertencia", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            int id = Convert.ToInt32(dgvProductos.CurrentRow.Cells["Id"].Value);
+
+            var confirm = MessageBox.Show("¿Está seguro de eliminar este producto?", "Confirmar eliminación",
+                                          MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+
+            if (confirm == DialogResult.Yes)
+            {
+                if (ProductoDAL.EliminarProducto(id))
+                {
+                    MessageBox.Show("Producto eliminado.", "Éxito", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    CargarProductos();
+                    LimpiarCampos();
+                }
+            }
+        }
+
+        private void btnLimpiar_Click(object sender, EventArgs e)
+        {
+            LimpiarCampos();
+        }
+
+        private void dgvProductos_SelectionChanged(object sender, EventArgs e)
+        {
+            if (dgvProductos != null &&
+                dgvProductos.CurrentRow != null &&
+                dgvProductos.CurrentRow.Cells["Id"].Value != null)
+            {
+                txtProducto.Text = dgvProductos.CurrentRow.Cells["Nombre"].Value?.ToString();
+                txtPrecio.Text = dgvProductos.CurrentRow.Cells["Precio"].Value?.ToString();
+                txtCategoria.Text = dgvProductos.CurrentRow.Cells["Categoria"].Value?.ToString();
+                txtCantidad.Text = dgvProductos.CurrentRow.Cells["Cantidad"].Value?.ToString();
+            }
+        }
+
+        private bool ValidarCampos()
+        {
+            if (string.IsNullOrWhiteSpace(txtProducto.Text) ||
+                string.IsNullOrWhiteSpace(txtPrecio.Text) ||
+                string.IsNullOrWhiteSpace(txtCategoria.Text) ||
+                string.IsNullOrWhiteSpace(txtCantidad.Text))
+            {
+                MessageBox.Show("Asegúrese de llenar todos los campos con valores correctos.", "Error de Validación", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            if (!decimal.TryParse(txtPrecio.Text, out _) || !int.TryParse(txtCantidad.Text, out _))
+            {
+                MessageBox.Show("Precio y Cantidad deben ser números válidos.", "Error de Validación", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            return true;
+        }
+
+        private void btnVolverInicioInv_Click(object sender, EventArgs e)
+        {
+            if (this.ParentForm is frmPrincipal principal)
+            {
+                principal.MostrarPantallaInicio();
+            }
+        }
+    }
+   
+    }
+    
+
+=== FormCierreCaja.cs ===
+
+using System;
+using System.Data;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class FormCierreCaja : Form
+    {
+        public FormCierreCaja()
+        {
+            InitializeComponent();
+        }
+
+        private void FormCierreCaja_Load(object sender, EventArgs e)
+        {
+            dtpFechaCaja.Value = DateTime.Now.Date;
+            CargarCorteCaja();
+            CargarClientes();
+        }
+
+        // ==========================================
+        // PESTAÑA 1: ARQUEO DE CAJA
+        // ==========================================
+        private void CargarCorteCaja()
+        {
+            try
+            {
+                DataTable dt = CajaClientesDAL.ObtenerPagosPorFecha(dtpFechaCaja.Value);
+                dgvPagos.DataSource = dt;
+
+                decimal efectivo = 0, tarjeta = 0, transferencia = 0;
+
+                foreach (DataRow row in dt.Rows)
+                {
+                    string metodo = row["Método"].ToString().ToLower();
+                    decimal monto = Convert.ToDecimal(row["Monto"]);
+
+                    if (metodo.Contains("efectivo")) efectivo += monto;
+                    else if (metodo.Contains("tarjeta")) tarjeta += monto;
+                    else if (metodo.Contains("transferencia")) transferencia += monto;
+                }
+
+                decimal total = efectivo + tarjeta + transferencia;
+
+                lblEfectivo.Text = $"Efectivo: ${efectivo:0.00}";
+                lblTarjeta.Text = $"Tarjeta: ${tarjeta:0.00}";
+                lblTransferencia.Text = $"Transferencia: ${transferencia:0.00}";
+                lblTotalGeneral.Text = $"TOTAL EN CAJA: ${total:0.00}";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al cargar el cierre de caja: " + ex.Message, "Error SQL", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void btnConsultarCaja_Click(object sender, EventArgs e)
+        {
+            CargarCorteCaja();
+        }
+
+        // ==========================================
+        // PESTAÑA 2: CLIENTES Y PROCEDIMIENTO SP
+        // ==========================================
+        private void CargarClientes()
+        {
+            try
+            {
+                dgvClientes.SelectionChanged -= dgvClientes_SelectionChanged;
+                dgvClientes.DataSource = CajaClientesDAL.ListarClientes();
+
+                if (dgvClientes.Rows.Count > 0)
+                {
+                    dgvClientes.Rows[0].Selected = true;
+                    MostrarDatosYHistorialCliente();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al cargar clientes: " + ex.Message, "Error SQL", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                dgvClientes.SelectionChanged += dgvClientes_SelectionChanged;
+            }
+        }
+
+        private void MostrarDatosYHistorialCliente()
+        {
+            if (dgvClientes.CurrentRow != null && dgvClientes.CurrentRow.Cells["ID"].Value != null)
+            {
+                int idCliente = Convert.ToInt32(dgvClientes.CurrentRow.Cells["ID"].Value);
+
+                txtNombre.Text = dgvClientes.CurrentRow.Cells["Nombre"].Value.ToString();
+                txtApellido.Text = dgvClientes.CurrentRow.Cells["Apellido"].Value.ToString();
+                txtTelefono.Text = dgvClientes.CurrentRow.Cells["Teléfono"].Value.ToString();
+                txtDireccion.Text = dgvClientes.CurrentRow.Cells["Dirección"].Value?.ToString() ?? "";
+
+                // Ejecuta sp_ObtenerPedidosPorCliente
+                dgvHistorialPedidos.DataSource = CajaClientesDAL.ObtenerPedidosPorCliente(idCliente);
+            }
+        }
+
+        private void dgvClientes_SelectionChanged(object sender, EventArgs e)
+        {
+            MostrarDatosYHistorialCliente();
+        }
+
+        private void btnGuardarCli_Click(object sender, EventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(txtNombre.Text) || string.IsNullOrWhiteSpace(txtApellido.Text) || string.IsNullOrWhiteSpace(txtTelefono.Text))
+            {
+                MessageBox.Show("Nombre, Apellido y Teléfono son obligatorios.", "Validación", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (CajaClientesDAL.AgregarCliente(txtNombre.Text.Trim(), txtApellido.Text.Trim(), txtTelefono.Text.Trim(), txtDireccion.Text.Trim()))
+            {
+                MessageBox.Show("Cliente registrado correctamente.", "Éxito", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                CargarClientes();
+                LimpiarCamposCliente();
+            }
+        }
+
+        private void btnEditarCli_Click(object sender, EventArgs e)
+        {
+            if (dgvClientes.CurrentRow == null || dgvClientes.CurrentRow.Cells["ID"].Value == null) return;
+
+            int idCliente = Convert.ToInt32(dgvClientes.CurrentRow.Cells["ID"].Value);
+
+            if (CajaClientesDAL.ActualizarCliente(idCliente, txtNombre.Text.Trim(), txtApellido.Text.Trim(), txtTelefono.Text.Trim(), txtDireccion.Text.Trim()))
+            {
+                MessageBox.Show("Datos del cliente actualizados.", "Éxito", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                CargarClientes();
+            }
+        }
+
+        private void btnLimpiarCli_Click(object sender, EventArgs e)
+        {
+            LimpiarCamposCliente();
+        }
+
+        private void LimpiarCamposCliente()
+        {
+            txtNombre.Clear();
+            txtApellido.Clear();
+            txtTelefono.Clear();
+            txtDireccion.Clear();
+            txtNombre.Focus();
+        }
+    }
+}
+
+=== FormCocina.cs ===
+
+using System;
+using System.Data;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class FormCocina : Form
+    {
+        public FormCocina()
+        {
+            InitializeComponent();
+        }
+
+        private void FormCocina_Load(object sender, EventArgs e)
+        {
+            CargarPedidosPendientes();
+        }
+
+        private void CargarPedidosPendientes()
+        {
+            try
+            {
+                dgvPedidos.SelectionChanged -= dgvPedidos_SelectionChanged;
+
+                DataTable dtPedidos = CocinaDAL.ObtenerPedidosPendientes();
+                dgvPedidos.DataSource = dtPedidos;
+
+                if (dgvPedidos.Rows.Count > 0)
+                {
+                    dgvPedidos.Rows[0].Selected = true;
+                    MostrarDetalleSeleccionado();
+                }
+                else
+                {
+                    dgvDetalle.DataSource = null;
+                    lblDetalle.Text = "Sin pedidos pendientes";
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al cargar pedidos pendientes: " + ex.Message, "Error SQL", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                dgvPedidos.SelectionChanged += dgvPedidos_SelectionChanged;
+            }
+        }
+
+        private void MostrarDetalleSeleccionado()
+        {
+            if (dgvPedidos.CurrentRow != null && dgvPedidos.CurrentRow.Cells["Pedido #"].Value != null)
+            {
+                int idPedido = Convert.ToInt32(dgvPedidos.CurrentRow.Cells["Pedido #"].Value);
+                lblDetalle.Text = $"Productos a Preparar (Pedido #{idPedido})";
+                dgvDetalle.DataSource = CocinaDAL.ObtenerDetallePedido(idPedido);
+            }
+        }
+
+        private void dgvPedidos_SelectionChanged(object sender, EventArgs e)
+        {
+            MostrarDetalleSeleccionado();
+        }
+
+        private void btnEntregar_Click(object sender, EventArgs e)
+        {
+            if (dgvPedidos.CurrentRow == null || dgvPedidos.CurrentRow.Cells["Pedido #"].Value == null)
+            {
+                MessageBox.Show("Seleccione un pedido pendiente de la lista.", "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            int idPedido = Convert.ToInt32(dgvPedidos.CurrentRow.Cells["Pedido #"].Value);
+
+            if (CocinaDAL.MarcarComoEntregado(idPedido))
+            {
+                MessageBox.Show($"Pedido #{idPedido} marcado como ENTREGADO.", "Orden Lista", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                CargarPedidosPendientes();
+            }
+        }
+
+        private void btnCancelarPedido_Click(object sender, EventArgs e)
+        {
+            if (dgvPedidos.CurrentRow == null || dgvPedidos.CurrentRow.Cells["Pedido #"].Value == null)
+            {
+                MessageBox.Show("Seleccione el pedido que desea cancelar.", "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            int idPedido = Convert.ToInt32(dgvPedidos.CurrentRow.Cells["Pedido #"].Value);
+            var confirm = MessageBox.Show($"¿Cancelar el Pedido #{idPedido}? Se devolverán los productos al inventario.",
+                                          "Confirmar Cancelación", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+
+            if (confirm == DialogResult.Yes)
+            {
+                try
+                {
+                    CocinaDAL.CancelarPedido(idPedido);
+                    MessageBox.Show($"Pedido #{idPedido} cancelado y stock restaurado.", "Pedido Cancelado", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    CargarPedidosPendientes();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Error al cancelar pedido: " + ex.Message, "Error SQL", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private void btnRefrescar_Click(object sender, EventArgs e)
+        {
+            CargarPedidosPendientes();
+        }
+    }
+}
+
+=== FormVentas.cs ===
+
+using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class FormVentas : Form
+    {
+        private List<Producto> listaProductosBase = new List<Producto>();
+        private decimal totalAcumulado = 0.00m;
+
+        public FormVentas()
+        {
+            InitializeComponent();
+        }
+
+        private void FormVentas_Load(object sender, EventArgs e)
+        {
+            ConfigurarGridTicket();
+            CargarCombosVenta();
+            CargarProductosDesdeBD();
+            MostrarBotonesProductos(listaProductosBase);
+        }
+
+        private void CargarCombosVenta()
+        {
+            try
+            {
+                // Cargar clientes desde CafeteriaDB
+                cmbCliente.DataSource = VentaDAL.ObtenerClientes();
+                cmbCliente.DisplayMember = "NombreCompleto";
+                cmbCliente.ValueMember = "Id_cliente";
+
+                // Cargar métodos de pago disponibles
+                cmbMetodoPago.Items.Clear();
+                cmbMetodoPago.Items.AddRange(new object[] { "Efectivo", "Tarjeta", "Transferencia" });
+                cmbMetodoPago.SelectedIndex = 0;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al cargar clientes: " + ex.Message, "Error SQL", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void ConfigurarGridTicket()
+        {
+            dgvTicket.Columns.Clear();
+            dgvTicket.Columns.Add("Id", "ID");
+            dgvTicket.Columns.Add("Producto", "Producto");
+            dgvTicket.Columns.Add("Precio", "Precio Unit.");
+            dgvTicket.Columns.Add("Cantidad", "Cant.");
+            dgvTicket.Columns.Add("Subtotal", "Subtotal");
+
+            dgvTicket.Columns["Id"].Visible = false;
+            dgvTicket.AllowUserToAddRows = false; // Quita la fila vacía (*) de abajo
+            dgvTicket.ReadOnly = true;
+            dgvTicket.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            dgvTicket.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        }
+
+        private void CargarProductosDesdeBD()
+        {
+            listaProductosBase = ProductoDAL.ObtenerProductos();
+        }
+
+        private void MostrarBotonesProductos(List<Producto> productosFiltrados)
+        {
+            flpProductos.Controls.Clear();
+
+            foreach (var item in productosFiltrados)
+            {
+                Button btn = new Button
+                {
+                    Width = 130,
+                    Height = 90,
+                    Text = $"{item.Nombre}\n${item.Precio:0.00}\n(Stock: {item.Cantidad})",
+                    Tag = item,
+                    BackColor = item.Cantidad > 0 ? Color.FromArgb(45, 52, 54) : Color.FromArgb(178, 190, 195),
+                    ForeColor = Color.White,
+                    FlatStyle = FlatStyle.Flat,
+                    Font = new Font("Segoe UI", 9, FontStyle.Bold),
+                    Margin = new Padding(8),
+                    Enabled = item.Cantidad > 0
+                };
+
+                btn.FlatAppearance.BorderSize = 0;
+                btn.Click += BotonProducto_Click;
+                flpProductos.Controls.Add(btn);
+            }
+        }
+
+        private void BotonProducto_Click(object sender, EventArgs e)
+        {
+            Button btnPresionado = (Button)sender;
+            Producto p = (Producto)btnPresionado.Tag;
+
+            foreach (DataGridViewRow row in dgvTicket.Rows)
+            {
+                if (Convert.ToInt32(row.Cells["Id"].Value) == p.Id)
+                {
+                    int cantActual = Convert.ToInt32(row.Cells["Cantidad"].Value);
+
+                    if (cantActual + 1 > p.Cantidad)
+                    {
+                        MessageBox.Show("No hay suficiente stock disponible.", "Límite Alcanzado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    row.Cells["Cantidad"].Value = cantActual + 1;
+                    row.Cells["Subtotal"].Value = (cantActual + 1) * p.Precio;
+                    CalcularTotal();
+                    return;
+                }
+            }
+
+            dgvTicket.Rows.Add(p.Id, p.Nombre, p.Precio, 1, p.Precio);
+            CalcularTotal();
+        }
+
+        private void CalcularTotal()
+        {
+            totalAcumulado = 0;
+            foreach (DataGridViewRow row in dgvTicket.Rows)
+            {
+                if (row.Cells["Subtotal"].Value != null)
+                {
+                    totalAcumulado += Convert.ToDecimal(row.Cells["Subtotal"].Value);
+                }
+            }
+            lblTotal.Text = $"Total: ${totalAcumulado:0.00}";
+        }
+
+        // --- FILTROS DE CATEGORÍA ---
+
+        private void btnCatTodos_Click(object sender, EventArgs e)
+        {
+            MostrarBotonesProductos(listaProductosBase);
+        }
+
+        private void btnCatCalientes_Click(object sender, EventArgs e)
+        {
+            var filtrados = listaProductosBase.Where(p => p.Categoria.ToLower().Contains("caliente")).ToList();
+            MostrarBotonesProductos(filtrados);
+        }
+
+        private void btnCatFrias_Click(object sender, EventArgs e)
+        {
+            var filtrados = listaProductosBase.Where(p => p.Categoria.ToLower().Contains("fría") || p.Categoria.ToLower().Contains("fria")).ToList();
+            MostrarBotonesProductos(filtrados);
+        }
+
+        private void btnCatPanaderia_Click(object sender, EventArgs e)
+        {
+            var filtrados = listaProductosBase.Where(p => p.Categoria.ToLower().Contains("reposter") || p.Categoria.ToLower().Contains("panader")).ToList();
+            MostrarBotonesProductos(filtrados);
+        }
+
+        private void btnCatPostres_Click(object sender, EventArgs e)
+        {
+            var filtrados = listaProductosBase.Where(p => p.Categoria.ToLower().Contains("snack") || p.Categoria.ToLower().Contains("postre")).ToList();
+            MostrarBotonesProductos(filtrados);
+        }
+
+        // --- PROCESAR VENTA Y QUITAR ITEM ---
+
+        private void btnProcesar_Click(object sender, EventArgs e)
+        {
+            if (dgvTicket.Rows.Count == 0 || (dgvTicket.Rows.Count == 1 && dgvTicket.Rows[0].IsNewRow))
+            {
+                MessageBox.Show("No hay productos seleccionados para generar el ticket.", "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            if (cmbCliente.SelectedValue == null)
+            {
+                MessageBox.Show("Seleccione un cliente antes de procesar la venta.", "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            DataTable dtVista = new DataTable();
+            dtVista.Columns.Add("Id", typeof(int));
+            dtVista.Columns.Add("Producto", typeof(string));
+            dtVista.Columns.Add("Cantidad", typeof(int));
+            dtVista.Columns.Add("Precio", typeof(decimal));
+            dtVista.Columns.Add("Subtotal", typeof(decimal));
+
+            foreach (DataGridViewRow row in dgvTicket.Rows)
+            {
+                if (row.Cells["Producto"].Value != null && !row.IsNewRow)
+                {
+                    dtVista.Rows.Add(
+                        Convert.ToInt32(row.Cells["Id"].Value),
+                        row.Cells["Producto"].Value.ToString(),
+                        Convert.ToInt32(row.Cells["Cantidad"].Value),
+                        Convert.ToDecimal(row.Cells["Precio"].Value),
+                        Convert.ToDecimal(row.Cells["Subtotal"].Value)
+                    );
+                }
+            }
+
+            using (frmTicket vistaTicket = new frmTicket(dtVista, totalAcumulado))
+            {
+                if (vistaTicket.ShowDialog() == DialogResult.OK)
+                {
+                    try
+                    {
+                        int idCliente = Convert.ToInt32(cmbCliente.SelectedValue);
+                        string metodoPago = cmbMetodoPago.Text;
+
+                        int idPedidoGenerado = VentaDAL.RegistrarVentaCompleta(idCliente, dtVista, totalAcumulado, metodoPago);
+
+                        MessageBox.Show($"¡Pedido #{idPedidoGenerado} registrado con éxito!\nInventario actualizado y pago guardado.",
+                                        "Venta Completada", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                        // Limpiar orden actual y recargar stock de los botones
+                        dgvTicket.Rows.Clear();
+                        CalcularTotal();
+                        CargarProductosDesdeBD();
+                        MostrarBotonesProductos(listaProductosBase);
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show("Error al registrar la venta en SQL Server:\n" + ex.Message,
+                                        "Error de Base de Datos", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+            }
+        }
+
+        private void btnEliminarProducto_Click(object sender, EventArgs e)
+        {
+            if (dgvTicket.CurrentRow != null && !dgvTicket.CurrentRow.IsNewRow)
+            {
+                DataGridViewRow fila = dgvTicket.CurrentRow;
+                int cantidadActual = Convert.ToInt32(fila.Cells["Cantidad"].Value);
+                decimal precioUnitario = Convert.ToDecimal(fila.Cells["Precio"].Value);
+
+                if (cantidadActual > 1)
+                {
+                    int nuevaCantidad = cantidadActual - 1;
+                    fila.Cells["Cantidad"].Value = nuevaCantidad;
+                    fila.Cells["Subtotal"].Value = nuevaCantidad * precioUnitario;
+                }
+                else
+                {
+                    dgvTicket.Rows.Remove(fila);
+                }
+
+                CalcularTotal();
+            }
+            else
+            {
+                MessageBox.Show("Por favor, selecciona un producto de la tabla para eliminar.",
+                                "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+    }
+}
+
+
+=== frmBienvenida.cs ===
+
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Data;
+using System.Drawing;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class frmBienvenida : Form
+    {
+        public frmBienvenida()
+        {
+            //Se aplica el tema al incio de la aplicación, antes de que se muestre la pantalla de bienvenida
+            InitializeComponent();
+            TemaCafeteria.AplicarTema(this);
+        }
+
+        private void timerCarga_Tick(object sender, EventArgs e)
+        {
+            if (progressBar1.Value < 100)
+            {
+                // Incrementar la barra de progreso
+                progressBar1.Value += 2;
+                lblPorcentaje.Text = progressBar1.Value + "%";
+
+                // Cambiar el mensaje según el avance
+                if (progressBar1.Value == 20)
+                {
+                    lblEstado.Text = "Conectando con SQL Server...";
+                }
+                else if (progressBar1.Value == 50)
+                {
+                    lblEstado.Text = "Verificando stock e inventario...";
+                }
+                else if (progressBar1.Value == 80)
+                {
+                    lblEstado.Text = "Cargando interfaz del punto de venta...";
+                }
+            }
+            else
+            {
+                // Detener temporizador
+                timerCarga.Stop();
+
+                // Instanciar y abrir la vista principal
+                frmPrincipal principal = new frmPrincipal();
+                principal.Show();
+
+                // Ocultar la pantalla de bienvenida
+                this.Hide();
+            }
+
+             }
+
+
+        private void frmBienvenida_Load(object sender, EventArgs e)
+        {
+            timerCarga.Start();
+        }
+    }
+}
+
+
+=== frmPrincipal.cs ===
+
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class frmPrincipal : Form
+    {
+        private Form formularioActivo = null;
+        private Button botonActivo = null;
+
+        public frmPrincipal()
+        {
+            InitializeComponent();
+        }
+
+        private void ResaltarBotonMenu(object senderBtn)
+        {
+            if (senderBtn != null && senderBtn is Button)
+            {
+                // Restaura el botón anterior al color beige latte
+                if (botonActivo != null)
+                {
+                    botonActivo.BackColor = TemaCafeteria.LatteLateral;
+                    botonActivo.ForeColor = TemaCafeteria.EspressoOscuro;
+                }
+
+                // Ilumina el botón actual en tono caramelo tostado
+                botonActivo = (Button)senderBtn;
+                botonActivo.BackColor = TemaCafeteria.CarameloActivo;
+                botonActivo.ForeColor = TemaCafeteria.EspressoOscuro;
+            }
+        }
+
+        private void AbrirFormularioHijo(Form formularioHijo, string titulo, object botonSender)
+        {
+            if (formularioActivo != null)
+            {
+                formularioActivo.Close();
+            }
+
+            ResaltarBotonMenu(botonSender);
+
+            formularioActivo = formularioHijo;
+            formularioHijo.TopLevel = false;
+            formularioHijo.FormBorderStyle = FormBorderStyle.None;
+            formularioHijo.Dock = DockStyle.Fill;
+
+            // Aplica automáticamente toda la paleta café vintage al módulo hijo
+            TemaCafeteria.AplicarTema(formularioHijo);
+
+            panelContenedor.Controls.Add(formularioHijo);
+            panelContenedor.Tag = formularioHijo;
+            formularioHijo.BringToFront();
+            formularioHijo.Show();
+
+            lblTituloForm.Text = titulo;
+        }
+
+        public void MostrarPantallaInicio()
+        {
+            if (formularioActivo != null)
+            {
+                formularioActivo.Close();
+                formularioActivo = null;
+            }
+
+            if (botonActivo != null)
+            {
+                botonActivo.BackColor = TemaCafeteria.LatteLateral;
+                botonActivo = null;
+            }
+
+            lblTituloForm.Text = "Sistema de Gestión de Cafetería";
+        }
+
+        // --- EVENTOS DE LOS BOTONES DEL MENÚ LATERAL ---
+
+        private void btnVenta_Click(object sender, EventArgs e)
+        {
+            AbrirFormularioHijo(new FormVentas(), "Punto de Venta - Registrador de Pedidos", sender);
+        }
+
+        private void btnInventarioProductos_Click(object sender, EventArgs e)
+        {
+            AbrirFormularioHijo(new Form1(), "Gestión de Productos e Inventario", sender);
+        }
+
+        private void btnCocina_Click(object sender, EventArgs e)
+        {
+            AbrirFormularioHijo(new FormCocina(), "Cocina (Barista) - Pedidos Pendientes", sender);
+        }
+
+        private void btnCierre_Click(object sender, EventArgs e)
+        {
+            AbrirFormularioHijo(new FormCierreCaja(), "Cierre de Caja y Gestión de Clientes", sender);
+        }
+
+        private void btnSesionFuera_Click(object sender, EventArgs e)
+        {
+            this.Close();
+        }
+    }
+}
+
+=== frmTicket.cs ===
+
+using System;
+using System.Data;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class frmTicket : Form
+    {
+        public frmTicket(DataTable detalleCarrito, decimal totalCobrar)
+        {
+            InitializeComponent();
+            ConstruirVistaTicket(detalleCarrito, totalCobrar);
+            TemaCafeteria.AplicarTema(this);
+        }
+
+        private void ConstruirVistaTicket(DataTable detalle, decimal total)
+        {
+            rtbTicket.Clear();
+
+            // Cálculos simulados para previsualización visual
+            decimal subtotalSinIva = total / 1.13m;
+            decimal ivaCalculado = total - subtotalSinIva;
+
+            // Encabezado
+            rtbTicket.AppendText("======================================\n");
+            rtbTicket.SelectionFont = new Font("Consolas", 10, FontStyle.Bold);
+            rtbTicket.AppendText("            CAFETERÍA UTEC            \n");
+            rtbTicket.SelectionFont = new Font("Consolas", 9.5f, FontStyle.Regular);
+            rtbTicket.AppendText("     San Salvador, El Salvador        \n");
+            rtbTicket.AppendText("======================================\n");
+            rtbTicket.AppendText($"Fecha  : {DateTime.Now:dd/MM/yyyy HH:mm}\n");
+            rtbTicket.AppendText($"Orden  : #{new Random().Next(100, 999)}\n");
+            rtbTicket.AppendText("--------------------------------------\n");
+            rtbTicket.AppendText(string.Format("{0,-5} {1,-14} {2,-7} {3,6}\n", "Cant", "Producto", "Precio", "Subt"));
+            rtbTicket.AppendText("--------------------------------------\n");
+
+            // Recorrer filas recibidas desde la interfaz de ventas
+            foreach (DataRow fila in detalle.Rows)
+            {
+                string nombre = fila["Producto"].ToString();
+                if (nombre.Length > 13) nombre = nombre.Substring(0, 11) + "..";
+
+                int cant = Convert.ToInt32(fila["Cantidad"]);
+                decimal precio = Convert.ToDecimal(fila["Precio"]);
+                decimal subtotal = Convert.ToDecimal(fila["Subtotal"]);
+
+                rtbTicket.AppendText(string.Format("{0,-5} {1,-14} ${2,-6:0.00} ${3,5:0.00}\n", cant, nombre, precio, subtotal));
+            }
+
+            // Pie del ticket
+            rtbTicket.AppendText("--------------------------------------\n");
+            rtbTicket.AppendText(string.Format("{0,27} ${1,6:0.00}\n", "Subtotal:", subtotalSinIva));
+            rtbTicket.AppendText(string.Format("{0,27} ${1,6:0.00}\n", "IVA (13%):", ivaCalculado));
+            rtbTicket.AppendText("======================================\n");
+
+            // Destacar Total
+            rtbTicket.AppendText(string.Format("{0,27} ${1,6:0.00}\n", "TOTAL A PAGAR:", total));
+            rtbTicket.AppendText("======================================\n\n");
+            rtbTicket.AppendText("     ¡GRACIAS POR SU COMPRA!          \n");
+            rtbTicket.AppendText("         Vuelva Pronto                \n");
+        }
+
+        private void btnAceptar_Click(object sender, EventArgs e)
+        {
+            this.DialogResult = DialogResult.OK;
+            this.Close();
+        }
+
+        private void btnCancelar_Click(object sender, EventArgs e)
+        {
+            this.DialogResult = DialogResult.Cancel;
+            this.Close();
+        }
+    }
+}
+
+=== Producto.cs ===
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace FormCRUDB
+{
+    public class Producto
+    {
+        // Es fundamental que todos tengan { get; set; }
+        public int Id { get; set; }
+        public string Nombre { get; set; }
+        public decimal Precio { get; set; }
+        public string Categoria { get; set; }
+        public int Cantidad { get; set; }
+    }
+}
+
+
+=== ProductoDAL.cs ===
+
+using System;
+using System.Collections.Generic;
+using System.Data.SqlClient;
+
+namespace FormCRUDB
+{
+    public class ProductoDAL
+    {
+        // Descontar la cantidad vendida del inventario en SQL Server
+        public static bool DescontarStock(int idProducto, int cantidadVendida)
+        {
+            using (SqlConnection con = Conexion.ObtenerConexion())
+            {
+                string query = "UPDATE Productos SET Cantidad = Cantidad - @CantidadVendida WHERE Id = @Id AND Cantidad >= @CantidadVendida";
+                SqlCommand cmd = new SqlCommand(query, con);
+                cmd.Parameters.AddWithValue("@Id", idProducto);
+                cmd.Parameters.AddWithValue("@CantidadVendida", cantidadVendida);
+
+                con.Open();
+                return cmd.ExecuteNonQuery() > 0;
+            }
+        }
+        // READ: Obtener la lista completa de productos desde la BD
+        public static List<Producto> ObtenerProductos()
+        {
+            List<Producto> lista = new List<Producto>();
+
+            using (SqlConnection con = Conexion.ObtenerConexion())
+            {
+                string query = "SELECT Id, Producto, Precio, Categoria, Cantidad FROM Productos";
+                SqlCommand cmd = new SqlCommand(query, con);
+
+                con.Open();
+                SqlDataReader reader = cmd.ExecuteReader();
+
+                while (reader.Read())
+                {
+                    lista.Add(new Producto
+                    {
+                        Id = Convert.ToInt32(reader["Id"]),
+                        Nombre = reader["Producto"].ToString(),
+                        Precio = Convert.ToDecimal(reader["Precio"]),
+                        Categoria = reader["Categoria"].ToString(),
+                        Cantidad = Convert.ToInt32(reader["Cantidad"])
+                    });
+                }
+            }
+            return lista;
+        }
+
+        // CREATE: Insertar un nuevo producto
+        public static bool AgregarProducto(Producto prod)
+        {
+            using (SqlConnection con = Conexion.ObtenerConexion())
+            {
+                string query = "INSERT INTO Productos (Producto, Precio, Categoria, Cantidad) " +
+                               "VALUES (@Nombre, @Precio, @Categoria, @Cantidad)";
+
+                SqlCommand cmd = new SqlCommand(query, con);
+                cmd.Parameters.AddWithValue("@Nombre", prod.Nombre);
+                cmd.Parameters.AddWithValue("@Precio", prod.Precio);
+                cmd.Parameters.AddWithValue("@Categoria", prod.Categoria);
+                cmd.Parameters.AddWithValue("@Cantidad", prod.Cantidad);
+
+                con.Open();
+                return cmd.ExecuteNonQuery() > 0;
+            }
+        }
+
+        // UPDATE: Actualizar un producto existente
+        public static bool ModificarProducto(Producto prod)
+        {
+            using (SqlConnection con = Conexion.ObtenerConexion())
+            {
+                string query = "UPDATE Productos SET Producto=@Nombre, Precio=@Precio, Categoria=@Categoria, Cantidad=@Cantidad " +
+                               "WHERE Id=@Id";
+
+                SqlCommand cmd = new SqlCommand(query, con);
+                cmd.Parameters.AddWithValue("@Id", prod.Id);
+                cmd.Parameters.AddWithValue("@Nombre", prod.Nombre);
+                cmd.Parameters.AddWithValue("@Precio", prod.Precio);
+                cmd.Parameters.AddWithValue("@Categoria", prod.Categoria);
+                cmd.Parameters.AddWithValue("@Cantidad", prod.Cantidad);
+
+                con.Open();
+                return cmd.ExecuteNonQuery() > 0;
+            }
+        }
+
+        // DELETE: Eliminar un producto por su Id
+        public static bool EliminarProducto(int id)
+        {
+            using (SqlConnection con = Conexion.ObtenerConexion())
+            {
+                string query = "DELETE FROM Productos WHERE Id=@Id";
+
+                SqlCommand cmd = new SqlCommand(query, con);
+                cmd.Parameters.AddWithValue("@Id", id);
+
+                con.Open();
+                return cmd.ExecuteNonQuery() > 0;
+            }
+        }
+    }
+
+
+}
+
+=== Program.cs ===
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    internal static class Program
+    {
+        /// <summary>
+        /// Punto de entrada principal para la aplicación.
+        /// </summary>
+        [STAThread]
+        static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new frmBienvenida());
+        }
+    }
+}
+
+
+=== TemaCafeteria.cs ===
+
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public static class TemaCafeteria
+    {
+        // Paleta Vintage Cafetería
+        public static readonly Color CremaFondo = Color.FromArgb(244, 239, 230);      // #F4EFE6
+        public static readonly Color CremaTarjeta = Color.FromArgb(250, 247, 242);    // #FAF7F2
+        public static readonly Color LatteLateral = Color.FromArgb(234, 224, 210);    // #EAE0D2
+        public static readonly Color CarameloActivo = Color.FromArgb(223, 199, 167);  // #DFC7A7
+        public static readonly Color EspressoOscuro = Color.FromArgb(59, 40, 30);     // #3B281E
+        public static readonly Color CafeTostado = Color.FromArgb(78, 54, 41);        // #4E3629
+        public static readonly Color CanelaBorde = Color.FromArgb(200, 185, 166);     // #C8B9A6
+        public static readonly Color TerracotaAlerta = Color.FromArgb(142, 53, 46);   // #8E352E
+        public static readonly Color TextoCrema = Color.FromArgb(248, 245, 240);      // #F8F5F0
+
+        /// <summary>
+        /// Aplica recursivamente el tema café vintage a un formulario y todos sus controles.
+        /// </summary>
+        public static void AplicarTema(Control contenedor)
+        {
+            if (contenedor is Form)
+            {
+                contenedor.BackColor = CremaFondo;
+                contenedor.ForeColor = EspressoOscuro;
+            }
+
+            foreach (Control ctrl in contenedor.Controls)
+            {
+                EstilizarControl(ctrl);
+
+                if (ctrl.HasChildren)
+                {
+                    AplicarTema(ctrl);
+                }
+            }
+        }
+
+        private static void EstilizarControl(Control ctrl)
+        {
+            if (ctrl is Panel || ctrl is GroupBox)
+            {
+                // Mantiene contraste sutil para paneles internos
+                if (ctrl.BackColor != LatteLateral && ctrl.BackColor != EspressoOscuro)
+                {
+                    ctrl.BackColor = CremaFondo;
+                }
+                ctrl.ForeColor = EspressoOscuro;
+            }
+            else if (ctrl is Label)
+            {
+                // Si el label está dentro de una barra oscura, usa texto claro; si no, marrón espresso
+                if (ctrl.Parent != null && ctrl.Parent.BackColor == EspressoOscuro)
+                {
+                    ctrl.ForeColor = TextoCrema;
+                }
+                else
+                {
+                    ctrl.ForeColor = EspressoOscuro;
+                }
+            }
+            else if (ctrl is Button)
+            {
+                Button btn = (Button)ctrl;
+                btn.FlatStyle = FlatStyle.Flat;
+                btn.FlatAppearance.BorderSize = 1;
+                btn.FlatAppearance.BorderColor = CanelaBorde;
+                btn.Cursor = Cursors.Hand;
+
+                string nombre = (btn.Name + " " + btn.Text).ToLower();
+
+                if (nombre.Contains("eliminar") || nombre.Contains("cancelar") || nombre.Contains("cerrar") || nombre.Contains("sesion"))
+                {
+                    btn.BackColor = TerracotaAlerta;
+                    btn.ForeColor = TextoCrema;
+                    btn.FlatAppearance.BorderColor = TerracotaAlerta;
+                }
+                else if (nombre.Contains("guardar") || nombre.Contains("registrar") || nombre.Contains("cobrar") || nombre.Contains("pagar") || nombre.Contains("entregado"))
+                {
+                    btn.BackColor = EspressoOscuro;
+                    btn.ForeColor = TextoCrema;
+                    btn.FlatAppearance.BorderColor = EspressoOscuro;
+                }
+                else
+                {
+                    btn.BackColor = CafeTostado;
+                    btn.ForeColor = TextoCrema;
+                    btn.FlatAppearance.BorderColor = EspressoOscuro;
+                }
+            }
+            else if (ctrl is TextBox || ctrl is NumericUpDown)
+            {
+                ctrl.BackColor = CremaTarjeta;
+                ctrl.ForeColor = EspressoOscuro;
+            }
+            else if (ctrl is ComboBox)
+            {
+                ComboBox cmb = (ComboBox)ctrl;
+                cmb.BackColor = CremaTarjeta;
+                cmb.ForeColor = EspressoOscuro;
+                cmb.FlatStyle = FlatStyle.Flat;
+            }
+            else if (ctrl is DataGridView)
+            {
+                DataGridView dgv = (DataGridView)ctrl;
+                dgv.BackgroundColor = CremaTarjeta;
+                dgv.BorderStyle = BorderStyle.FixedSingle;
+                dgv.GridColor = CanelaBorde;
+                dgv.EnableHeadersVisualStyles = false;
+
+                dgv.ColumnHeadersDefaultCellStyle.BackColor = EspressoOscuro;
+                dgv.ColumnHeadersDefaultCellStyle.ForeColor = TextoCrema;
+                dgv.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+                dgv.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+
+                dgv.DefaultCellStyle.BackColor = CremaTarjeta;
+                dgv.DefaultCellStyle.ForeColor = EspressoOscuro;
+                dgv.DefaultCellStyle.SelectionBackColor = CarameloActivo;
+                dgv.DefaultCellStyle.SelectionForeColor = EspressoOscuro;
+
+                dgv.AlternatingRowsDefaultCellStyle.BackColor = CremaFondo;
+                dgv.RowHeadersDefaultCellStyle.BackColor = LatteLateral;
+                dgv.RowHeadersDefaultCellStyle.ForeColor = EspressoOscuro;
+            }
+        }
+    }
+}
+
+=== VentaDAL.cs ===
+
+using System;
+using System.Data;
+using System.Data.SqlClient;
+
+namespace FormCRUDB
+{
+    public class VentaDAL
+    {
+        // Carga los clientes de la tabla Clientes para el ComboBox
+        public static DataTable ObtenerClientes()
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = "SELECT Id_cliente, Nombre + ' ' + Apellido AS NombreCompleto FROM Clientes";
+                SqlDataAdapter da = new SqlDataAdapter(sql, conn);
+                da.Fill(dt);
+            }
+            return dt;
+        }
+
+        // Guarda Pedido + Detalle_Pedido + Descuenta Stock + Ejecuta sp_RegistrarPago
+        public static int RegistrarVentaCompleta(int idCliente, DataTable detalleCarrito, decimal totalPagado, string metodoPago)
+        {
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                conn.Open();
+                SqlTransaction transaccion = conn.BeginTransaction();
+
+                try
+                {
+                    // 1. Calcular el siguiente Id_pedido (la tabla Pedidos no tiene IDENTITY)
+                    int nuevoIdPedido = ObtenerSiguienteId(conn, transaccion, "Pedidos", "Id_pedido");
+
+                    // 2. Insertar encabezado en Pedidos
+                    string sqlPedido = @"INSERT INTO Pedidos (Id_pedido, Id_cliente, Fecha_pedido, Estado_pedido)
+                                         VALUES (@Id_pedido, @Id_cliente, @Fecha_pedido, 'Pendiente')";
+                    using (SqlCommand cmdPedido = new SqlCommand(sqlPedido, conn, transaccion))
+                    {
+                        cmdPedido.Parameters.AddWithValue("@Id_pedido", nuevoIdPedido);
+                        cmdPedido.Parameters.AddWithValue("@Id_cliente", idCliente);
+                        cmdPedido.Parameters.AddWithValue("@Fecha_pedido", DateTime.Now.Date);
+                        cmdPedido.ExecuteNonQuery();
+                    }
+
+                    // 3. Insertar líneas en Detalle_Pedido y descontar stock en Productos
+                    int siguienteIdDetalle = ObtenerSiguienteId(conn, transaccion, "Detalle_Pedido", "Id_detalle");
+
+                    foreach (DataRow fila in detalleCarrito.Rows)
+                    {
+                        int idProducto = Convert.ToInt32(fila["Id"]);
+                        int cantidad = Convert.ToInt32(fila["Cantidad"]);
+                        decimal precioUnitario = Convert.ToDecimal(fila["Precio"]);
+
+                        string sqlDetalle = @"INSERT INTO Detalle_Pedido (Id_detalle, Id_pedido, Id_producto, Cantidad, Precio_unitario)
+                                              VALUES (@Id_detalle, @Id_pedido, @Id_producto, @Cantidad, @Precio_unitario)";
+                        using (SqlCommand cmdDetalle = new SqlCommand(sqlDetalle, conn, transaccion))
+                        {
+                            cmdDetalle.Parameters.AddWithValue("@Id_detalle", siguienteIdDetalle++);
+                            cmdDetalle.Parameters.AddWithValue("@Id_pedido", nuevoIdPedido);
+                            cmdDetalle.Parameters.AddWithValue("@Id_producto", idProducto);
+                            cmdDetalle.Parameters.AddWithValue("@Cantidad", cantidad);
+                            cmdDetalle.Parameters.AddWithValue("@Precio_unitario", precioUnitario);
+                            cmdDetalle.ExecuteNonQuery();
+                        }
+
+                        // Actualizar stock disponible
+                        string sqlStock = @"UPDATE Productos 
+                                            SET Cantidad = Cantidad - @Cantidad 
+                                            WHERE Id = @Id_producto AND Cantidad >= @Cantidad";
+                        using (SqlCommand cmdStock = new SqlCommand(sqlStock, conn, transaccion))
+                        {
+                            cmdStock.Parameters.AddWithValue("@Cantidad", cantidad);
+                            cmdStock.Parameters.AddWithValue("@Id_producto", idProducto);
+
+                            if (cmdStock.ExecuteNonQuery() == 0)
+                                throw new Exception($"Stock insuficiente para el producto: {fila["Producto"]}");
+                        }
+                    }
+
+                    // 4. Registrar el pago usando el Procedimiento Almacenado sp_RegistrarPago
+                    int nuevoIdPago = ObtenerSiguienteId(conn, transaccion, "Pagos", "Id_pago");
+                    using (SqlCommand cmdPago = new SqlCommand("sp_RegistrarPago", conn, transaccion))
+                    {
+                        cmdPago.CommandType = CommandType.StoredProcedure;
+                        cmdPago.Parameters.AddWithValue("@p_Id_pago", nuevoIdPago);
+                        cmdPago.Parameters.AddWithValue("@p_Id_pedido", nuevoIdPedido);
+                        cmdPago.Parameters.AddWithValue("@p_Monto_pagado", totalPagado);
+                        cmdPago.Parameters.AddWithValue("@p_Fecha_pago", DateTime.Now.Date);
+                        cmdPago.Parameters.AddWithValue("@p_Metodo_pago", metodoPago);
+                        cmdPago.ExecuteNonQuery();
+                    }
+
+                    transaccion.Commit();
+                    return nuevoIdPedido;
+                }
+                catch
+                {
+                    transaccion.Rollback();
+                    throw;
+                }
+            }
+        }
+
+        private static int ObtenerSiguienteId(SqlConnection conn, SqlTransaction tx, string tabla, string columna)
+        {
+            string sql = $"SELECT ISNULL(MAX({columna}), 0) + 1 FROM {tabla}";
+            using (SqlCommand cmd = new SqlCommand(sql, conn, tx))
+            {
+                return Convert.ToInt32(cmd.ExecuteScalar());
+            }
+        }
+    }
+}

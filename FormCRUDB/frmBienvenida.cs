@@ -14,18 +14,18 @@ namespace FormCRUDB
     {
         public frmBienvenida()
         {
+            //Se aplica el tema al incio de la aplicación, antes de que se muestre la pantalla de bienvenida
             InitializeComponent();
+            TemaCafeteria.AplicarTema(this);
         }
 
-        private void timerCarga_Tick(object sender, EventArgs e)
+private void timerCarga_Tick(object sender, EventArgs e)
         {
             if (progressBar1.Value < 100)
             {
-                // Incrementar la barra de progreso
                 progressBar1.Value += 2;
                 lblPorcentaje.Text = progressBar1.Value + "%";
 
-                // Cambiar el mensaje según el avance
                 if (progressBar1.Value == 20)
                 {
                     lblEstado.Text = "Conectando con SQL Server...";
@@ -36,28 +36,29 @@ namespace FormCRUDB
                 }
                 else if (progressBar1.Value == 80)
                 {
-                    lblEstado.Text = "Cargando interfaz del punto de venta...";
+                    lblEstado.Text = "Iniciando módulo de seguridad...";
                 }
             }
             else
             {
-                // Detener temporizador
                 timerCarga.Stop();
 
-                // Instanciar y abrir la vista principal
-                frmPrincipal principal = new frmPrincipal();
-                principal.Show();
+                frmLogin login = new frmLogin();
+                // Garantiza que al cerrar frmLogin se cierre frmBienvenida y no queden procesos ocultos
+                login.FormClosed += (s, args) => this.Close();
+                login.Show();
 
-                // Ocultar la pantalla de bienvenida
                 this.Hide();
             }
-
-             }
-
+        }
 
         private void frmBienvenida_Load(object sender, EventArgs e)
         {
             timerCarga.Start();
         }
     }
+
 }
+
+
+  

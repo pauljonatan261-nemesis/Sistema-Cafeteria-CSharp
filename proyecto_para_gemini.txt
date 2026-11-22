@@ -1,0 +1,3509 @@
+﻿
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\CajaClientesDAL.cs ===
+
+using System;
+using System.Data;
+using System.Data.SqlClient;
+
+namespace FormCRUDB
+{
+    public class CajaClientesDAL
+    {
+        // ==========================================
+        // 1. MÉTODOS PARA CIERRE DE CAJA (Tabla Pagos)
+        // ==========================================
+        public static DataTable ObtenerPagosPorFecha(DateTime fecha)
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = @"SELECT pg.Id_pago AS [Pago #],
+                                      pg.Id_pedido AS [Pedido #],
+                                      c.Nombre + ' ' + c.Apellido AS Cliente,
+                                      pg.Metodo_pago AS [Método],
+                                      pg.Monto_pagado AS Monto,
+                                      p.Estado_pedido AS [Estado Orden]
+                               FROM Pagos pg
+                               INNER JOIN Pedidos p ON pg.Id_pedido = p.Id_pedido
+                               INNER JOIN Clientes c ON p.Id_cliente = c.Id_cliente
+                               WHERE pg.Fecha_pago = @Fecha
+                               ORDER BY pg.Id_pago DESC";
+
+                using (SqlCommand cmd = new SqlCommand(sql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@Fecha", fecha.Date);
+                    SqlDataAdapter da = new SqlDataAdapter(cmd);
+                    da.Fill(dt);
+                }
+            }
+            return dt;
+        }
+
+        // ==========================================
+        // 2. MÉTODOS PARA CLIENTES Y SP HISTORIAL
+        // ==========================================
+        public static DataTable ListarClientes()
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = "SELECT Id_cliente AS ID, Nombre, Apellido, Telefono AS Teléfono, Direccion AS Dirección FROM Clientes";
+                SqlDataAdapter da = new SqlDataAdapter(sql, conn);
+                da.Fill(dt);
+            }
+            return dt;
+        }
+
+        public static bool AgregarCliente(string nombre, string apellido, string telefono, string direccion)
+        {
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                conn.Open();
+
+                // Calculamos el siguiente ID porque Clientes no tiene IDENTITY en SQL
+                int nuevoId = 1;
+                using (SqlCommand cmdId = new SqlCommand("SELECT ISNULL(MAX(Id_cliente), 0) + 1 FROM Clientes", conn))
+                {
+                    nuevoId = Convert.ToInt32(cmdId.ExecuteScalar());
+                }
+
+                string sql = @"INSERT INTO Clientes (Id_cliente, Nombre, Apellido, Telefono, Direccion)
+                               VALUES (@Id, @Nombre, @Apellido, @Telefono, @Direccion)";
+                using (SqlCommand cmd = new SqlCommand(sql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@Id", nuevoId);
+                    cmd.Parameters.AddWithValue("@Nombre", nombre);
+                    cmd.Parameters.AddWithValue("@Apellido", apellido);
+                    cmd.Parameters.AddWithValue("@Telefono", telefono);
+                    cmd.Parameters.AddWithValue("@Direccion", string.IsNullOrWhiteSpace(direccion) ? (object)DBNull.Value : direccion);
+                    return cmd.ExecuteNonQuery() > 0;
+                }
+            }
+        }
+
+        public static bool ActualizarCliente(int idCliente, string nombre, string apellido, string telefono, string direccion)
+        {
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = @"UPDATE Clientes 
+                               SET Nombre = @Nombre, Apellido = @Apellido, Telefono = @Telefono, Direccion = @Direccion 
+                               WHERE Id_cliente = @Id";
+                using (SqlCommand cmd = new SqlCommand(sql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@Id", idCliente);
+                    cmd.Parameters.AddWithValue("@Nombre", nombre);
+                    cmd.Parameters.AddWithValue("@Apellido", apellido);
+                    cmd.Parameters.AddWithValue("@Telefono", telefono);
+                    cmd.Parameters.AddWithValue("@Direccion", string.IsNullOrWhiteSpace(direccion) ? (object)DBNull.Value : direccion);
+                    conn.Open();
+                    return cmd.ExecuteNonQuery() > 0;
+                }
+            }
+        }
+
+        // Ejecuta el Procedimiento Almacenado sp_ObtenerPedidosPorCliente
+        public static DataTable ObtenerPedidosPorCliente(int idCliente)
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                using (SqlCommand cmd = new SqlCommand("sp_ObtenerPedidosPorCliente", conn))
+                {
+                    cmd.CommandType = CommandType.StoredProcedure;
+                    cmd.Parameters.AddWithValue("@p_Id_cliente", idCliente);
+                    SqlDataAdapter da = new SqlDataAdapter(cmd);
+                    da.Fill(dt);
+                }
+            }
+            return dt;
+        }
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\CocinaDAL.cs ===
+
+using System;
+using System.Data;
+using System.Data.SqlClient;
+
+namespace FormCRUDB
+{
+    public class CocinaDAL
+    {
+        // Obtiene todos los pedidos en estado 'Pendiente' con el nombre del cliente
+        public static DataTable ObtenerPedidosPendientes()
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = @"SELECT p.Id_pedido AS [Pedido #], 
+                                      c.Nombre + ' ' + c.Apellido AS Cliente, 
+                                      p.Fecha_pedido AS Fecha, 
+                                      p.Estado_pedido AS Estado
+                               FROM Pedidos p
+                               INNER JOIN Clientes c ON p.Id_cliente = c.Id_cliente
+                               WHERE p.Estado_pedido = 'Pendiente'
+                               ORDER BY p.Id_pedido ASC";
+
+                SqlDataAdapter da = new SqlDataAdapter(sql, conn);
+                da.Fill(dt);
+            }
+            return dt;
+        }
+
+        // Obtiene los productos y cantidades de un pedido específico
+        public static DataTable ObtenerDetallePedido(int idPedido)
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = @"SELECT pr.Producto, 
+                                      dp.Cantidad AS Cant, 
+                                      pr.Categoria AS Categoría
+                               FROM Detalle_Pedido dp
+                               INNER JOIN Productos pr ON dp.Id_producto = pr.Id
+                               WHERE dp.Id_pedido = @Id_pedido";
+
+                using (SqlCommand cmd = new SqlCommand(sql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@Id_pedido", idPedido);
+                    SqlDataAdapter da = new SqlDataAdapter(cmd);
+                    da.Fill(dt);
+                }
+            }
+            return dt;
+        }
+
+        // Cambia el estado del pedido a 'Entregado'
+        public static bool MarcarComoEntregado(int idPedido)
+        {
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = "UPDATE Pedidos SET Estado_pedido = 'Entregado' WHERE Id_pedido = @Id_pedido";
+                using (SqlCommand cmd = new SqlCommand(sql, conn))
+                {
+                    cmd.Parameters.AddWithValue("@Id_pedido", idPedido);
+                    conn.Open();
+                    return cmd.ExecuteNonQuery() > 0;
+                }
+            }
+        }
+
+        // Cancela el pedido y devuelve las unidades al stock de la tabla Productos
+        public static void CancelarPedido(int idPedido)
+        {
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                conn.Open();
+                SqlTransaction tx = conn.BeginTransaction();
+
+                try
+                {
+                    // 1. Devolver stock a Productos
+                    string sqlDevolverStock = @"UPDATE pr
+                                                SET pr.Cantidad = pr.Cantidad + dp.Cantidad
+                                                FROM Productos pr
+                                                INNER JOIN Detalle_Pedido dp ON pr.Id = dp.Id_producto
+                                                WHERE dp.Id_pedido = @Id_pedido";
+                    using (SqlCommand cmdStock = new SqlCommand(sqlDevolverStock, conn, tx))
+                    {
+                        cmdStock.Parameters.AddWithValue("@Id_pedido", idPedido);
+                        cmdStock.ExecuteNonQuery();
+                    }
+
+                    // 2. Actualizar estado a 'Cancelado'
+                    string sqlEstado = "UPDATE Pedidos SET Estado_pedido = 'Cancelado' WHERE Id_pedido = @Id_pedido";
+                    using (SqlCommand cmdEstado = new SqlCommand(sqlEstado, conn, tx))
+                    {
+                        cmdEstado.Parameters.AddWithValue("@Id_pedido", idPedido);
+                        cmdEstado.ExecuteNonQuery();
+                    }
+
+                    tx.Commit();
+                }
+                catch
+                {
+                    tx.Rollback();
+                    throw;
+                }
+            }
+        }
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\Conexion.cs ===
+
+using System.Configuration;
+using System.Data.SqlClient;
+
+namespace FormCRUDB
+{
+    public class Conexion
+    {
+        // Lee la cadena "CafeteriaDB" configurada en el App.config
+        private static string cadenaConexion = ConfigurationManager.ConnectionStrings["CafeteriaDB"].ConnectionString;
+
+        public static SqlConnection ObtenerConexion()
+        {
+            return new SqlConnection(cadenaConexion);
+        }
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\Form1.cs ===
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class Form1 : Form
+    {
+        // NO agregamos 'private DataGridView dgvProductos;' aquí para evitar conflictos con el Designer
+
+        public Form1()
+        {
+            InitializeComponent();
+            ConfigurarEstructuraTabla();
+        }
+
+        private void Form1_Load(object sender, EventArgs e)
+        {
+            
+            CargarProductos();
+        }
+
+        private void ConfigurarEstructuraTabla()
+        {
+            if (dgvProductos == null)
+            {
+                MessageBox.Show("El control dgvProductos es NULL. Verifica la propiedad Name en el Diseñador.", "Atención");
+                return;
+            }
+
+            // IMPORTANTE: Se quita DockStyle.Fill para evitar que la tabla se meta debajo de los botones
+            dgvProductos.Dock = DockStyle.None;
+
+            // Estilos de los Encabezados (Cabecera)
+            dgvProductos.EnableHeadersVisualStyles = false;
+            dgvProductos.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.EnableResizing;
+            dgvProductos.ColumnHeadersHeight = 35;
+            dgvProductos.ColumnHeadersVisible = true;
+
+            // Color visible para los encabezados
+            dgvProductos.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(50, 50, 50);
+            dgvProductos.ColumnHeadersDefaultCellStyle.ForeColor = Color.White;
+            dgvProductos.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+
+            // Apariencia general de las celdas
+            dgvProductos.BackgroundColor = Color.White;
+            dgvProductos.ForeColor = Color.Black;
+            dgvProductos.DefaultCellStyle.ForeColor = Color.Black;
+            dgvProductos.DefaultCellStyle.BackColor = Color.White;
+
+            // Configuración de comportamiento
+            dgvProductos.AllowUserToAddRows = false;
+            dgvProductos.ReadOnly = true;
+            dgvProductos.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            dgvProductos.MultiSelect = false;
+
+            // Generación de columnas
+            dgvProductos.AutoGenerateColumns = false;
+            dgvProductos.Columns.Clear();
+
+            dgvProductos.Columns.Add("Id", "ID");
+            dgvProductos.Columns.Add("Nombre", "Producto");
+            dgvProductos.Columns.Add("Precio", "Precio ($)");
+            dgvProductos.Columns.Add("Categoria", "Categoría");
+            dgvProductos.Columns.Add("Cantidad", "Cantidad");
+
+            // Anchos de columna
+            dgvProductos.Columns["Id"].Width = 60;
+            dgvProductos.Columns["Nombre"].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
+            dgvProductos.Columns["Precio"].Width = 100;
+            dgvProductos.Columns["Categoria"].Width = 140;
+            dgvProductos.Columns["Cantidad"].Width = 90;
+        }
+
+        public void CargarProductos()
+        {
+            if (dgvProductos == null) return;
+
+            try
+            {
+                dgvProductos.SelectionChanged -= dgvProductos_SelectionChanged;
+                dgvProductos.Rows.Clear();
+
+                List<Producto> lista = ProductoDAL.ObtenerProductos();
+
+                // Verificación de datos devueltos por la base de datos
+                if (lista == null || lista.Count == 0)
+                {
+                    MessageBox.Show("La consulta SQL no devolvió registros (lista vacía).", "Diagnóstico");
+                    return;
+                }
+
+                foreach (var p in lista)
+                {
+                    dgvProductos.Rows.Add(p.Id, p.Nombre, p.Precio.ToString("N2"), p.Categoria, p.Cantidad);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al cargar productos: " + ex.Message, "Error SQL", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                dgvProductos.SelectionChanged += dgvProductos_SelectionChanged;
+            }
+        }
+
+        private void LimpiarCampos()
+        {
+            txtProducto.Clear();
+            txtPrecio.Clear();
+            txtCategoria.Clear();
+            txtCantidad.Clear();
+            txtProducto.Focus();
+        }
+
+        private void btnAgregar_Click(object sender, EventArgs e)
+        {
+            if (ValidarCampos())
+            {
+                Producto p = new Producto
+                {
+                    Nombre = txtProducto.Text.Trim(),
+                    Precio = Convert.ToDecimal(txtPrecio.Text.Trim()),
+                    Categoria = txtCategoria.Text.Trim(),
+                    Cantidad = Convert.ToInt32(txtCantidad.Text.Trim())
+                };
+
+                if (ProductoDAL.AgregarProducto(p))
+                {
+                    MessageBox.Show("Producto agregado correctamente.", "Éxito", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    CargarProductos();
+                    LimpiarCampos();
+                }
+            }
+        }
+
+        private void btnEditar_Click(object sender, EventArgs e)
+        {
+            if (dgvProductos.CurrentRow == null)
+            {
+                MessageBox.Show("Seleccione un producto de la tabla para editar.", "Advertencia", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (ValidarCampos())
+            {
+                Producto p = new Producto
+                {
+                    Id = Convert.ToInt32(dgvProductos.CurrentRow.Cells["Id"].Value),
+                    Nombre = txtProducto.Text.Trim(),
+                    Precio = Convert.ToDecimal(txtPrecio.Text.Trim()),
+                    Categoria = txtCategoria.Text.Trim(),
+                    Cantidad = Convert.ToInt32(txtCantidad.Text.Trim())
+                };
+
+                if (ProductoDAL.ModificarProducto(p))
+                {
+                    MessageBox.Show("Producto actualizado correctamente.", "Éxito", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    CargarProductos();
+                    LimpiarCampos();
+                }
+            }
+        }
+
+        private void btnEliminar_Click(object sender, EventArgs e)
+        {
+            if (dgvProductos.CurrentRow == null)
+            {
+                MessageBox.Show("Seleccione un producto de la tabla para eliminar.", "Advertencia", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            int id = Convert.ToInt32(dgvProductos.CurrentRow.Cells["Id"].Value);
+
+            var confirm = MessageBox.Show("¿Está seguro de eliminar este producto?", "Confirmar eliminación",
+                                          MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+
+            if (confirm == DialogResult.Yes)
+            {
+                if (ProductoDAL.EliminarProducto(id))
+                {
+                    MessageBox.Show("Producto eliminado.", "Éxito", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    CargarProductos();
+                    LimpiarCampos();
+                }
+            }
+        }
+
+        private void btnLimpiar_Click(object sender, EventArgs e)
+        {
+            LimpiarCampos();
+        }
+
+        private void dgvProductos_SelectionChanged(object sender, EventArgs e)
+        {
+            if (dgvProductos != null &&
+                dgvProductos.CurrentRow != null &&
+                dgvProductos.CurrentRow.Cells["Id"].Value != null)
+            {
+                txtProducto.Text = dgvProductos.CurrentRow.Cells["Nombre"].Value?.ToString();
+                txtPrecio.Text = dgvProductos.CurrentRow.Cells["Precio"].Value?.ToString();
+                txtCategoria.Text = dgvProductos.CurrentRow.Cells["Categoria"].Value?.ToString();
+                txtCantidad.Text = dgvProductos.CurrentRow.Cells["Cantidad"].Value?.ToString();
+            }
+        }
+
+        private bool ValidarCampos()
+        {
+            if (string.IsNullOrWhiteSpace(txtProducto.Text) ||
+                string.IsNullOrWhiteSpace(txtPrecio.Text) ||
+                string.IsNullOrWhiteSpace(txtCategoria.Text) ||
+                string.IsNullOrWhiteSpace(txtCantidad.Text))
+            {
+                MessageBox.Show("Asegúrese de llenar todos los campos con valores correctos.", "Error de Validación", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            if (!decimal.TryParse(txtPrecio.Text, out _) || !int.TryParse(txtCantidad.Text, out _))
+            {
+                MessageBox.Show("Precio y Cantidad deben ser números válidos.", "Error de Validación", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            return true;
+        }
+
+        private void btnVolverInicioInv_Click(object sender, EventArgs e)
+        {
+            if (this.ParentForm is frmPrincipal principal)
+            {
+                principal.MostrarPantallaInicio();
+            }
+        }
+    }
+   
+    }
+    
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\Form1.Designer.cs ===
+
+namespace FormCRUDB
+{
+    partial class Form1
+    {
+        /// <summary>
+        /// Variable del diseñador necesaria.
+        /// </summary>
+        private System.ComponentModel.IContainer components = null;
+
+        /// <summary>
+        /// Limpiar los recursos que se estén usando.
+        /// </summary>
+        /// <param name="disposing">true si los recursos administrados se deben desechar; false en caso contrario.</param>
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && (components != null))
+            {
+                components.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        #region Código generado por el Diseñador de Windows Forms
+
+        /// <summary>
+        /// Método necesario para admitir el Diseñador. No se puede modificar
+        /// el contenido de este método con el editor de código.
+        /// </summary>
+        private void InitializeComponent()
+        {
+            this.lblProducto = new System.Windows.Forms.Label();
+            this.lblPrecio = new System.Windows.Forms.Label();
+            this.lblCategoria = new System.Windows.Forms.Label();
+            this.lblCantidad = new System.Windows.Forms.Label();
+            this.txtProducto = new System.Windows.Forms.TextBox();
+            this.txtPrecio = new System.Windows.Forms.TextBox();
+            this.txtCategoria = new System.Windows.Forms.TextBox();
+            this.txtCantidad = new System.Windows.Forms.TextBox();
+            this.btnAgregar = new System.Windows.Forms.Button();
+            this.btnEditar = new System.Windows.Forms.Button();
+            this.btnEliminar = new System.Windows.Forms.Button();
+            this.btnLimpiar = new System.Windows.Forms.Button();
+            this.panelTop = new System.Windows.Forms.Panel();
+            this.btnVolverInicioInv = new System.Windows.Forms.Button();
+            this.dgvProductos = new System.Windows.Forms.DataGridView();
+            this.panelTop.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvProductos)).BeginInit();
+            this.SuspendLayout();
+            // 
+            // lblProducto
+            // 
+            this.lblProducto.AutoSize = true;
+            this.lblProducto.Font = new System.Drawing.Font("Microsoft Sans Serif", 11.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblProducto.ForeColor = System.Drawing.SystemColors.ButtonFace;
+            this.lblProducto.Location = new System.Drawing.Point(9, 31);
+            this.lblProducto.Name = "lblProducto";
+            this.lblProducto.Size = new System.Drawing.Size(69, 18);
+            this.lblProducto.TabIndex = 1;
+            this.lblProducto.Text = "Producto";
+            // 
+            // lblPrecio
+            // 
+            this.lblPrecio.AutoSize = true;
+            this.lblPrecio.Font = new System.Drawing.Font("Microsoft Sans Serif", 11.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblPrecio.ForeColor = System.Drawing.SystemColors.ButtonFace;
+            this.lblPrecio.Location = new System.Drawing.Point(12, 59);
+            this.lblPrecio.Name = "lblPrecio";
+            this.lblPrecio.Size = new System.Drawing.Size(51, 18);
+            this.lblPrecio.TabIndex = 2;
+            this.lblPrecio.Text = "Precio";
+            // 
+            // lblCategoria
+            // 
+            this.lblCategoria.AutoSize = true;
+            this.lblCategoria.Font = new System.Drawing.Font("Microsoft Sans Serif", 11.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblCategoria.ForeColor = System.Drawing.SystemColors.ButtonFace;
+            this.lblCategoria.Location = new System.Drawing.Point(9, 88);
+            this.lblCategoria.Name = "lblCategoria";
+            this.lblCategoria.Size = new System.Drawing.Size(72, 18);
+            this.lblCategoria.TabIndex = 3;
+            this.lblCategoria.Text = "Categoria";
+            // 
+            // lblCantidad
+            // 
+            this.lblCantidad.AutoSize = true;
+            this.lblCantidad.Font = new System.Drawing.Font("Microsoft Sans Serif", 11.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblCantidad.ForeColor = System.Drawing.SystemColors.ButtonFace;
+            this.lblCantidad.Location = new System.Drawing.Point(9, 119);
+            this.lblCantidad.Name = "lblCantidad";
+            this.lblCantidad.Size = new System.Drawing.Size(66, 18);
+            this.lblCantidad.TabIndex = 4;
+            this.lblCantidad.Text = "Cantidad";
+            // 
+            // txtProducto
+            // 
+            this.txtProducto.Location = new System.Drawing.Point(90, 31);
+            this.txtProducto.Name = "txtProducto";
+            this.txtProducto.Size = new System.Drawing.Size(159, 20);
+            this.txtProducto.TabIndex = 5;
+            // 
+            // txtPrecio
+            // 
+            this.txtPrecio.Location = new System.Drawing.Point(90, 59);
+            this.txtPrecio.Name = "txtPrecio";
+            this.txtPrecio.Size = new System.Drawing.Size(100, 20);
+            this.txtPrecio.TabIndex = 6;
+            // 
+            // txtCategoria
+            // 
+            this.txtCategoria.Location = new System.Drawing.Point(90, 89);
+            this.txtCategoria.Name = "txtCategoria";
+            this.txtCategoria.Size = new System.Drawing.Size(159, 20);
+            this.txtCategoria.TabIndex = 7;
+            // 
+            // txtCantidad
+            // 
+            this.txtCantidad.Location = new System.Drawing.Point(90, 119);
+            this.txtCantidad.Name = "txtCantidad";
+            this.txtCantidad.Size = new System.Drawing.Size(100, 20);
+            this.txtCantidad.TabIndex = 8;
+            // 
+            // btnAgregar
+            // 
+            this.btnAgregar.BackColor = System.Drawing.Color.ForestGreen;
+            this.btnAgregar.FlatStyle = System.Windows.Forms.FlatStyle.Popup;
+            this.btnAgregar.Font = new System.Drawing.Font("Corbel", 15.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnAgregar.ForeColor = System.Drawing.SystemColors.ButtonFace;
+            this.btnAgregar.Location = new System.Drawing.Point(12, 183);
+            this.btnAgregar.Name = "btnAgregar";
+            this.btnAgregar.Size = new System.Drawing.Size(136, 34);
+            this.btnAgregar.TabIndex = 9;
+            this.btnAgregar.Text = "Agregar";
+            this.btnAgregar.UseVisualStyleBackColor = false;
+            this.btnAgregar.Click += new System.EventHandler(this.btnAgregar_Click);
+            // 
+            // btnEditar
+            // 
+            this.btnEditar.BackColor = System.Drawing.Color.MediumBlue;
+            this.btnEditar.FlatStyle = System.Windows.Forms.FlatStyle.Popup;
+            this.btnEditar.Font = new System.Drawing.Font("Corbel", 15.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnEditar.ForeColor = System.Drawing.SystemColors.ButtonFace;
+            this.btnEditar.Location = new System.Drawing.Point(235, 183);
+            this.btnEditar.Name = "btnEditar";
+            this.btnEditar.Size = new System.Drawing.Size(136, 34);
+            this.btnEditar.TabIndex = 10;
+            this.btnEditar.Text = "Editar";
+            this.btnEditar.UseVisualStyleBackColor = false;
+            this.btnEditar.Click += new System.EventHandler(this.btnEditar_Click);
+            // 
+            // btnEliminar
+            // 
+            this.btnEliminar.BackColor = System.Drawing.Color.Red;
+            this.btnEliminar.FlatStyle = System.Windows.Forms.FlatStyle.Popup;
+            this.btnEliminar.Font = new System.Drawing.Font("Corbel", 15.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnEliminar.ForeColor = System.Drawing.SystemColors.ButtonFace;
+            this.btnEliminar.Location = new System.Drawing.Point(442, 183);
+            this.btnEliminar.Name = "btnEliminar";
+            this.btnEliminar.Size = new System.Drawing.Size(136, 34);
+            this.btnEliminar.TabIndex = 11;
+            this.btnEliminar.Text = "Eliminar";
+            this.btnEliminar.UseVisualStyleBackColor = false;
+            this.btnEliminar.Click += new System.EventHandler(this.btnEliminar_Click);
+            // 
+            // btnLimpiar
+            // 
+            this.btnLimpiar.BackColor = System.Drawing.SystemColors.ActiveBorder;
+            this.btnLimpiar.FlatStyle = System.Windows.Forms.FlatStyle.Popup;
+            this.btnLimpiar.Font = new System.Drawing.Font("Corbel", 15.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnLimpiar.ForeColor = System.Drawing.SystemColors.ButtonFace;
+            this.btnLimpiar.Location = new System.Drawing.Point(636, 183);
+            this.btnLimpiar.Name = "btnLimpiar";
+            this.btnLimpiar.Size = new System.Drawing.Size(136, 34);
+            this.btnLimpiar.TabIndex = 12;
+            this.btnLimpiar.Text = "Limpiar";
+            this.btnLimpiar.UseVisualStyleBackColor = false;
+            // 
+            // panelTop
+            // 
+            this.panelTop.Controls.Add(this.btnVolverInicioInv);
+            this.panelTop.Controls.Add(this.lblProducto);
+            this.panelTop.Controls.Add(this.btnLimpiar);
+            this.panelTop.Controls.Add(this.lblPrecio);
+            this.panelTop.Controls.Add(this.btnEliminar);
+            this.panelTop.Controls.Add(this.lblCategoria);
+            this.panelTop.Controls.Add(this.btnEditar);
+            this.panelTop.Controls.Add(this.lblCantidad);
+            this.panelTop.Controls.Add(this.btnAgregar);
+            this.panelTop.Controls.Add(this.txtPrecio);
+            this.panelTop.Controls.Add(this.txtCantidad);
+            this.panelTop.Controls.Add(this.txtCategoria);
+            this.panelTop.Controls.Add(this.txtProducto);
+            this.panelTop.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.panelTop.Location = new System.Drawing.Point(0, 0);
+            this.panelTop.Name = "panelTop";
+            this.panelTop.Size = new System.Drawing.Size(800, 450);
+            this.panelTop.TabIndex = 13;
+            // 
+            // btnVolverInicioInv
+            // 
+            this.btnVolverInicioInv.BackColor = System.Drawing.Color.Transparent;
+            this.btnVolverInicioInv.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnVolverInicioInv.ForeColor = System.Drawing.SystemColors.ButtonFace;
+            this.btnVolverInicioInv.Location = new System.Drawing.Point(670, 26);
+            this.btnVolverInicioInv.Name = "btnVolverInicioInv";
+            this.btnVolverInicioInv.Size = new System.Drawing.Size(102, 23);
+            this.btnVolverInicioInv.TabIndex = 13;
+            this.btnVolverInicioInv.Text = "Volver al inicio";
+            this.btnVolverInicioInv.UseVisualStyleBackColor = false;
+            this.btnVolverInicioInv.Click += new System.EventHandler(this.btnVolverInicioInv_Click);
+            // 
+            // dgvProductos
+            // 
+            this.dgvProductos.Anchor = System.Windows.Forms.AnchorStyles.Bottom;
+            this.dgvProductos.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+            this.dgvProductos.Location = new System.Drawing.Point(0, 220);
+            this.dgvProductos.Name = "dgvProductos";
+            this.dgvProductos.Size = new System.Drawing.Size(800, 230);
+            this.dgvProductos.TabIndex = 14;
+            this.dgvProductos.CellBorderStyleChanged += new System.EventHandler(this.dgvProductos_SelectionChanged);
+            this.dgvProductos.DataSourceChanged += new System.EventHandler(this.dgvProductos_SelectionChanged);
+            // 
+            // Form1
+            // 
+            this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
+            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+            this.BackColor = System.Drawing.Color.Black;
+            this.ClientSize = new System.Drawing.Size(800, 450);
+            this.Controls.Add(this.dgvProductos);
+            this.Controls.Add(this.panelTop);
+            this.ForeColor = System.Drawing.SystemColors.Desktop;
+            this.Name = "Form1";
+            this.Text = "Form1";
+            this.Load += new System.EventHandler(this.Form1_Load);
+            this.panelTop.ResumeLayout(false);
+            this.panelTop.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvProductos)).EndInit();
+            this.ResumeLayout(false);
+
+        }
+
+        #endregion
+        private System.Windows.Forms.Label lblProducto;
+        private System.Windows.Forms.Label lblPrecio;
+        private System.Windows.Forms.Label lblCategoria;
+        private System.Windows.Forms.Label lblCantidad;
+        private System.Windows.Forms.TextBox txtProducto;
+        private System.Windows.Forms.TextBox txtPrecio;
+        private System.Windows.Forms.TextBox txtCategoria;
+        private System.Windows.Forms.TextBox txtCantidad;
+        private System.Windows.Forms.Button btnAgregar;
+        private System.Windows.Forms.Button btnEditar;
+        private System.Windows.Forms.Button btnEliminar;
+        private System.Windows.Forms.Button btnLimpiar;
+        private System.Windows.Forms.Panel panelTop;
+        private System.Windows.Forms.DataGridView dgvProductos;
+        private System.Windows.Forms.Button btnVolverInicioInv;
+    }
+}
+
+
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\FormCierreCaja.cs ===
+
+using System;
+using System.Data;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class FormCierreCaja : Form
+    {
+        public FormCierreCaja()
+        {
+            InitializeComponent();
+        }
+
+        private void FormCierreCaja_Load(object sender, EventArgs e)
+        {
+            dtpFechaCaja.Value = DateTime.Now.Date;
+            CargarCorteCaja();
+            CargarClientes();
+        }
+
+        // ==========================================
+        // PESTAÑA 1: ARQUEO DE CAJA
+        // ==========================================
+        private void CargarCorteCaja()
+        {
+            try
+            {
+                DataTable dt = CajaClientesDAL.ObtenerPagosPorFecha(dtpFechaCaja.Value);
+                dgvPagos.DataSource = dt;
+
+                decimal efectivo = 0, tarjeta = 0, transferencia = 0;
+
+                foreach (DataRow row in dt.Rows)
+                {
+                    string metodo = row["Método"].ToString().ToLower();
+                    decimal monto = Convert.ToDecimal(row["Monto"]);
+
+                    if (metodo.Contains("efectivo")) efectivo += monto;
+                    else if (metodo.Contains("tarjeta")) tarjeta += monto;
+                    else if (metodo.Contains("transferencia")) transferencia += monto;
+                }
+
+                decimal total = efectivo + tarjeta + transferencia;
+
+                lblEfectivo.Text = $"Efectivo: ${efectivo:0.00}";
+                lblTarjeta.Text = $"Tarjeta: ${tarjeta:0.00}";
+                lblTransferencia.Text = $"Transferencia: ${transferencia:0.00}";
+                lblTotalGeneral.Text = $"TOTAL EN CAJA: ${total:0.00}";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al cargar el cierre de caja: " + ex.Message, "Error SQL", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void btnConsultarCaja_Click(object sender, EventArgs e)
+        {
+            CargarCorteCaja();
+        }
+
+        // ==========================================
+        // PESTAÑA 2: CLIENTES Y PROCEDIMIENTO SP
+        // ==========================================
+        private void CargarClientes()
+        {
+            try
+            {
+                dgvClientes.SelectionChanged -= dgvClientes_SelectionChanged;
+                dgvClientes.DataSource = CajaClientesDAL.ListarClientes();
+
+                if (dgvClientes.Rows.Count > 0)
+                {
+                    dgvClientes.Rows[0].Selected = true;
+                    MostrarDatosYHistorialCliente();
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al cargar clientes: " + ex.Message, "Error SQL", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                dgvClientes.SelectionChanged += dgvClientes_SelectionChanged;
+            }
+        }
+
+        private void MostrarDatosYHistorialCliente()
+        {
+            if (dgvClientes.CurrentRow != null && dgvClientes.CurrentRow.Cells["ID"].Value != null)
+            {
+                int idCliente = Convert.ToInt32(dgvClientes.CurrentRow.Cells["ID"].Value);
+
+                txtNombre.Text = dgvClientes.CurrentRow.Cells["Nombre"].Value.ToString();
+                txtApellido.Text = dgvClientes.CurrentRow.Cells["Apellido"].Value.ToString();
+                txtTelefono.Text = dgvClientes.CurrentRow.Cells["Teléfono"].Value.ToString();
+                txtDireccion.Text = dgvClientes.CurrentRow.Cells["Dirección"].Value?.ToString() ?? "";
+
+                // Ejecuta sp_ObtenerPedidosPorCliente
+                dgvHistorialPedidos.DataSource = CajaClientesDAL.ObtenerPedidosPorCliente(idCliente);
+            }
+        }
+
+        private void dgvClientes_SelectionChanged(object sender, EventArgs e)
+        {
+            MostrarDatosYHistorialCliente();
+        }
+
+        private void btnGuardarCli_Click(object sender, EventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(txtNombre.Text) || string.IsNullOrWhiteSpace(txtApellido.Text) || string.IsNullOrWhiteSpace(txtTelefono.Text))
+            {
+                MessageBox.Show("Nombre, Apellido y Teléfono son obligatorios.", "Validación", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (CajaClientesDAL.AgregarCliente(txtNombre.Text.Trim(), txtApellido.Text.Trim(), txtTelefono.Text.Trim(), txtDireccion.Text.Trim()))
+            {
+                MessageBox.Show("Cliente registrado correctamente.", "Éxito", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                CargarClientes();
+                LimpiarCamposCliente();
+            }
+        }
+
+        private void btnEditarCli_Click(object sender, EventArgs e)
+        {
+            if (dgvClientes.CurrentRow == null || dgvClientes.CurrentRow.Cells["ID"].Value == null) return;
+
+            int idCliente = Convert.ToInt32(dgvClientes.CurrentRow.Cells["ID"].Value);
+
+            if (CajaClientesDAL.ActualizarCliente(idCliente, txtNombre.Text.Trim(), txtApellido.Text.Trim(), txtTelefono.Text.Trim(), txtDireccion.Text.Trim()))
+            {
+                MessageBox.Show("Datos del cliente actualizados.", "Éxito", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                CargarClientes();
+            }
+        }
+
+        private void btnLimpiarCli_Click(object sender, EventArgs e)
+        {
+            LimpiarCamposCliente();
+        }
+
+        private void LimpiarCamposCliente()
+        {
+            txtNombre.Clear();
+            txtApellido.Clear();
+            txtTelefono.Clear();
+            txtDireccion.Clear();
+            txtNombre.Focus();
+        }
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\FormCierreCaja.Designer.cs ===
+
+namespace FormCRUDB
+{
+    partial class FormCierreCaja
+    {
+        private System.ComponentModel.IContainer components = null;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && (components != null))
+            {
+                components.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        #region Windows Form Designer generated code
+
+        private void InitializeComponent()
+        {
+            this.tabControl1 = new System.Windows.Forms.TabControl();
+            this.tabCaja = new System.Windows.Forms.TabPage();
+            this.lblTotalGeneral = new System.Windows.Forms.Label();
+            this.lblTransferencia = new System.Windows.Forms.Label();
+            this.lblTarjeta = new System.Windows.Forms.Label();
+            this.lblEfectivo = new System.Windows.Forms.Label();
+            this.dgvPagos = new System.Windows.Forms.DataGridView();
+            this.btnConsultarCaja = new System.Windows.Forms.Button();
+            this.dtpFechaCaja = new System.Windows.Forms.DateTimePicker();
+            this.lblFecha = new System.Windows.Forms.Label();
+            this.tabClientes = new System.Windows.Forms.TabPage();
+            this.lblHistorial = new System.Windows.Forms.Label();
+            this.dgvHistorialPedidos = new System.Windows.Forms.DataGridView();
+            this.btnLimpiarCli = new System.Windows.Forms.Button();
+            this.btnEditarCli = new System.Windows.Forms.Button();
+            this.btnGuardarCli = new System.Windows.Forms.Button();
+            this.txtDireccion = new System.Windows.Forms.TextBox();
+            this.txtTelefono = new System.Windows.Forms.TextBox();
+            this.txtApellido = new System.Windows.Forms.TextBox();
+            this.txtNombre = new System.Windows.Forms.TextBox();
+            this.lblDir = new System.Windows.Forms.Label();
+            this.lblTel = new System.Windows.Forms.Label();
+            this.lblApe = new System.Windows.Forms.Label();
+            this.lblNom = new System.Windows.Forms.Label();
+            this.dgvClientes = new System.Windows.Forms.DataGridView();
+            this.tabControl1.SuspendLayout();
+            this.tabCaja.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvPagos)).BeginInit();
+            this.tabClientes.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvHistorialPedidos)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvClientes)).BeginInit();
+            this.SuspendLayout();
+            // 
+            // tabControl1
+            // 
+            this.tabControl1.Controls.Add(this.tabCaja);
+            this.tabControl1.Controls.Add(this.tabClientes);
+            this.tabControl1.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.tabControl1.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Regular);
+            this.tabControl1.Location = new System.Drawing.Point(0, 0);
+            this.tabControl1.Name = "tabControl1";
+            this.tabControl1.SelectedIndex = 0;
+            this.tabControl1.Size = new System.Drawing.Size(622, 360);
+            this.tabControl1.TabIndex = 0;
+            // 
+            // tabCaja
+            // 
+            this.tabCaja.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(47)))), ((int)(((byte)(49)))), ((int)(((byte)(54)))));
+            this.tabCaja.Controls.Add(this.lblTotalGeneral);
+            this.tabCaja.Controls.Add(this.lblTransferencia);
+            this.tabCaja.Controls.Add(this.lblTarjeta);
+            this.tabCaja.Controls.Add(this.lblEfectivo);
+            this.tabCaja.Controls.Add(this.dgvPagos);
+            this.tabCaja.Controls.Add(this.btnConsultarCaja);
+            this.tabCaja.Controls.Add(this.dtpFechaCaja);
+            this.tabCaja.Controls.Add(this.lblFecha);
+            this.tabCaja.Location = new System.Drawing.Point(4, 24);
+            this.tabCaja.Name = "tabCaja";
+            this.tabCaja.Padding = new System.Windows.Forms.Padding(3);
+            this.tabCaja.Size = new System.Drawing.Size(614, 332);
+            this.tabCaja.TabIndex = 0;
+            this.tabCaja.Text = "Arqueo y Cierre de Caja";
+            // 
+            // lblFecha
+            // 
+            this.lblFecha.AutoSize = true;
+            this.lblFecha.ForeColor = System.Drawing.Color.White;
+            this.lblFecha.Location = new System.Drawing.Point(12, 15);
+            this.lblFecha.Name = "lblFecha";
+            this.lblFecha.Size = new System.Drawing.Size(89, 15);
+            this.lblFecha.TabIndex = 0;
+            this.lblFecha.Text = "Fecha de Corte:";
+            // 
+            // dtpFechaCaja
+            // 
+            this.dtpFechaCaja.Format = System.Windows.Forms.DateTimePickerFormat.Short;
+            this.dtpFechaCaja.Location = new System.Drawing.Point(107, 11);
+            this.dtpFechaCaja.Name = "dtpFechaCaja";
+            this.dtpFechaCaja.Size = new System.Drawing.Size(115, 23);
+            this.dtpFechaCaja.TabIndex = 1;
+            // 
+            // btnConsultarCaja
+            // 
+            this.btnConsultarCaja.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(41)))), ((int)(((byte)(128)))), ((int)(((byte)(185)))));
+            this.btnConsultarCaja.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnConsultarCaja.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+            this.btnConsultarCaja.ForeColor = System.Drawing.Color.White;
+            this.btnConsultarCaja.Location = new System.Drawing.Point(232, 9);
+            this.btnConsultarCaja.Name = "btnConsultarCaja";
+            this.btnConsultarCaja.Size = new System.Drawing.Size(120, 27);
+            this.btnConsultarCaja.TabIndex = 2;
+            this.btnConsultarCaja.Text = "Consultar Corte";
+            this.btnConsultarCaja.UseVisualStyleBackColor = false;
+            this.btnConsultarCaja.Click += new System.EventHandler(this.btnConsultarCaja_Click);
+            // 
+            // dgvPagos
+            // 
+            this.dgvPagos.AllowUserToAddRows = false;
+            this.dgvPagos.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.Fill;
+            this.dgvPagos.BackgroundColor = System.Drawing.Color.White;
+            this.dgvPagos.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+            this.dgvPagos.Location = new System.Drawing.Point(12, 44);
+            this.dgvPagos.Name = "dgvPagos";
+            this.dgvPagos.ReadOnly = true;
+            this.dgvPagos.RowHeadersVisible = false;
+            this.dgvPagos.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
+            this.dgvPagos.Size = new System.Drawing.Size(590, 225);
+            this.dgvPagos.TabIndex = 3;
+            // 
+            // lblEfectivo
+            // 
+            this.lblEfectivo.AutoSize = true;
+            this.lblEfectivo.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
+            this.lblEfectivo.ForeColor = System.Drawing.Color.LightGreen;
+            this.lblEfectivo.Location = new System.Drawing.Point(12, 278);
+            this.lblEfectivo.Name = "lblEfectivo";
+            this.lblEfectivo.Size = new System.Drawing.Size(107, 17);
+            this.lblEfectivo.TabIndex = 4;
+            this.lblEfectivo.Text = "Efectivo: $0.00";
+            // 
+            // lblTarjeta
+            // 
+            this.lblTarjeta.AutoSize = true;
+            this.lblTarjeta.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
+            this.lblTarjeta.ForeColor = System.Drawing.Color.SkyBlue;
+            this.lblTarjeta.Location = new System.Drawing.Point(175, 278);
+            this.lblTarjeta.Name = "lblTarjeta";
+            this.lblTarjeta.Size = new System.Drawing.Size(100, 17);
+            this.lblTarjeta.TabIndex = 5;
+            this.lblTarjeta.Text = "Tarjeta: $0.00";
+            // 
+            // lblTransferencia
+            // 
+            this.lblTransferencia.AutoSize = true;
+            this.lblTransferencia.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
+            this.lblTransferencia.ForeColor = System.Drawing.Color.Khaki;
+            this.lblTransferencia.Location = new System.Drawing.Point(335, 278);
+            this.lblTransferencia.Name = "lblTransferencia";
+            this.lblTransferencia.Size = new System.Drawing.Size(141, 17);
+            this.lblTransferencia.TabIndex = 6;
+            this.lblTransferencia.Text = "Transferencia: $0.00";
+            // 
+            // lblTotalGeneral
+            // 
+            this.lblTotalGeneral.AutoSize = true;
+            this.lblTotalGeneral.Font = new System.Drawing.Font("Segoe UI", 11F, System.Drawing.FontStyle.Bold);
+            this.lblTotalGeneral.ForeColor = System.Drawing.Color.White;
+            this.lblTotalGeneral.Location = new System.Drawing.Point(12, 303);
+            this.lblTotalGeneral.Name = "lblTotalGeneral";
+            this.lblTotalGeneral.Size = new System.Drawing.Size(166, 20);
+            this.lblTotalGeneral.TabIndex = 7;
+            this.lblTotalGeneral.Text = "TOTAL EN CAJA: $0.00";
+            // 
+            // tabClientes
+            // 
+            this.tabClientes.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(47)))), ((int)(((byte)(49)))), ((int)(((byte)(54)))));
+            this.tabClientes.Controls.Add(this.lblHistorial);
+            this.tabClientes.Controls.Add(this.dgvHistorialPedidos);
+            this.tabClientes.Controls.Add(this.btnLimpiarCli);
+            this.tabClientes.Controls.Add(this.btnEditarCli);
+            this.tabClientes.Controls.Add(this.btnGuardarCli);
+            this.tabClientes.Controls.Add(this.txtDireccion);
+            this.tabClientes.Controls.Add(this.txtTelefono);
+            this.tabClientes.Controls.Add(this.txtApellido);
+            this.tabClientes.Controls.Add(this.txtNombre);
+            this.tabClientes.Controls.Add(this.lblDir);
+            this.tabClientes.Controls.Add(this.lblTel);
+            this.tabClientes.Controls.Add(this.lblApe);
+            this.tabClientes.Controls.Add(this.lblNom);
+            this.tabClientes.Controls.Add(this.dgvClientes);
+            this.tabClientes.Location = new System.Drawing.Point(4, 24);
+            this.tabClientes.Name = "tabClientes";
+            this.tabClientes.Padding = new System.Windows.Forms.Padding(3);
+            this.tabClientes.Size = new System.Drawing.Size(614, 332);
+            this.tabClientes.TabIndex = 1;
+            this.tabClientes.Text = "Clientes e Historial de Pedidos";
+            // 
+            // lblNom
+            // 
+            this.lblNom.AutoSize = true;
+            this.lblNom.ForeColor = System.Drawing.Color.White;
+            this.lblNom.Location = new System.Drawing.Point(10, 12);
+            this.lblNom.Name = "lblNom";
+            this.lblNom.Size = new System.Drawing.Size(54, 15);
+            this.lblNom.TabIndex = 0;
+            this.lblNom.Text = "Nombre:";
+            // 
+            // txtNombre
+            // 
+            this.txtNombre.Location = new System.Drawing.Point(75, 9);
+            this.txtNombre.Name = "txtNombre";
+            this.txtNombre.Size = new System.Drawing.Size(120, 23);
+            this.txtNombre.TabIndex = 1;
+            // 
+            // lblApe
+            // 
+            this.lblApe.AutoSize = true;
+            this.lblApe.ForeColor = System.Drawing.Color.White;
+            this.lblApe.Location = new System.Drawing.Point(205, 12);
+            this.lblApe.Name = "lblApe";
+            this.lblApe.Size = new System.Drawing.Size(54, 15);
+            this.lblApe.TabIndex = 2;
+            this.lblApe.Text = "Apellido:";
+            // 
+            // txtApellido
+            // 
+            this.txtApellido.Location = new System.Drawing.Point(265, 9);
+            this.txtApellido.Name = "txtApellido";
+            this.txtApellido.Size = new System.Drawing.Size(120, 23);
+            this.txtApellido.TabIndex = 3;
+            // 
+            // lblTel
+            // 
+            this.lblTel.AutoSize = true;
+            this.lblTel.ForeColor = System.Drawing.Color.White;
+            this.lblTel.Location = new System.Drawing.Point(10, 42);
+            this.lblTel.Name = "lblTel";
+            this.lblTel.Size = new System.Drawing.Size(56, 15);
+            this.lblTel.TabIndex = 4;
+            this.lblTel.Text = "Teléfono:";
+            // 
+            // txtTelefono
+            // 
+            this.txtTelefono.Location = new System.Drawing.Point(75, 39);
+            this.txtTelefono.Name = "txtTelefono";
+            this.txtTelefono.Size = new System.Drawing.Size(120, 23);
+            this.txtTelefono.TabIndex = 5;
+            // 
+            // lblDir
+            // 
+            this.lblDir.AutoSize = true;
+            this.lblDir.ForeColor = System.Drawing.Color.White;
+            this.lblDir.Location = new System.Drawing.Point(205, 42);
+            this.lblDir.Name = "lblDir";
+            this.lblDir.Size = new System.Drawing.Size(60, 15);
+            this.lblDir.TabIndex = 6;
+            this.lblDir.Text = "Dirección:";
+            // 
+            // txtDireccion
+            // 
+            this.txtDireccion.Location = new System.Drawing.Point(265, 39);
+            this.txtDireccion.Name = "txtDireccion";
+            this.txtDireccion.Size = new System.Drawing.Size(120, 23);
+            this.txtDireccion.TabIndex = 7;
+            // 
+            // btnGuardarCli
+            // 
+            this.btnGuardarCli.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(39)))), ((int)(((byte)(174)))), ((int)(((byte)(96)))));
+            this.btnGuardarCli.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnGuardarCli.ForeColor = System.Drawing.Color.White;
+            this.btnGuardarCli.Location = new System.Drawing.Point(10, 70);
+            this.btnGuardarCli.Name = "btnGuardarCli";
+            this.btnGuardarCli.Size = new System.Drawing.Size(115, 26);
+            this.btnGuardarCli.TabIndex = 8;
+            this.btnGuardarCli.Text = "Nuevo Cliente";
+            this.btnGuardarCli.UseVisualStyleBackColor = false;
+            this.btnGuardarCli.Click += new System.EventHandler(this.btnGuardarCli_Click);
+            // 
+            // btnEditarCli
+            // 
+            this.btnEditarCli.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(41)))), ((int)(((byte)(128)))), ((int)(((byte)(185)))));
+            this.btnEditarCli.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnEditarCli.ForeColor = System.Drawing.Color.White;
+            this.btnEditarCli.Location = new System.Drawing.Point(135, 70);
+            this.btnEditarCli.Name = "btnEditarCli";
+            this.btnEditarCli.Size = new System.Drawing.Size(115, 26);
+            this.btnEditarCli.TabIndex = 9;
+            this.btnEditarCli.Text = "Actualizar";
+            this.btnEditarCli.UseVisualStyleBackColor = false;
+            this.btnEditarCli.Click += new System.EventHandler(this.btnEditarCli_Click);
+            // 
+            // btnLimpiarCli
+            // 
+            this.btnLimpiarCli.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(127)))), ((int)(((byte)(140)))), ((int)(((byte)(141)))));
+            this.btnLimpiarCli.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnLimpiarCli.ForeColor = System.Drawing.Color.White;
+            this.btnLimpiarCli.Location = new System.Drawing.Point(260, 70);
+            this.btnLimpiarCli.Name = "btnLimpiarCli";
+            this.btnLimpiarCli.Size = new System.Drawing.Size(125, 26);
+            this.btnLimpiarCli.TabIndex = 10;
+            this.btnLimpiarCli.Text = "Limpiar Campos";
+            this.btnLimpiarCli.UseVisualStyleBackColor = false;
+            this.btnLimpiarCli.Click += new System.EventHandler(this.btnLimpiarCli_Click);
+            // 
+            // dgvClientes
+            // 
+            this.dgvClientes.AllowUserToAddRows = false;
+            this.dgvClientes.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.Fill;
+            this.dgvClientes.BackgroundColor = System.Drawing.Color.White;
+            this.dgvClientes.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+            this.dgvClientes.Location = new System.Drawing.Point(10, 105);
+            this.dgvClientes.MultiSelect = false;
+            this.dgvClientes.Name = "dgvClientes";
+            this.dgvClientes.ReadOnly = true;
+            this.dgvClientes.RowHeadersVisible = false;
+            this.dgvClientes.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
+            this.dgvClientes.Size = new System.Drawing.Size(375, 215);
+            this.dgvClientes.TabIndex = 11;
+            this.dgvClientes.SelectionChanged += new System.EventHandler(this.dgvClientes_SelectionChanged);
+            // 
+            // lblHistorial
+            // 
+            this.lblHistorial.AutoSize = true;
+            this.lblHistorial.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+            this.lblHistorial.ForeColor = System.Drawing.Color.White;
+            this.lblHistorial.Location = new System.Drawing.Point(395, 12);
+            this.lblHistorial.Name = "lblHistorial";
+            this.lblHistorial.Size = new System.Drawing.Size(147, 15);
+            this.lblHistorial.TabIndex = 12;
+            this.lblHistorial.Text = "Pedidos del Cliente (SP):";
+            // 
+            // dgvHistorialPedidos
+            // 
+            this.dgvHistorialPedidos.AllowUserToAddRows = false;
+            this.dgvHistorialPedidos.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.Fill;
+            this.dgvHistorialPedidos.BackgroundColor = System.Drawing.Color.White;
+            this.dgvHistorialPedidos.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+            this.dgvHistorialPedidos.Location = new System.Drawing.Point(395, 35);
+            this.dgvHistorialPedidos.Name = "dgvHistorialPedidos";
+            this.dgvHistorialPedidos.ReadOnly = true;
+            this.dgvHistorialPedidos.RowHeadersVisible = false;
+            this.dgvHistorialPedidos.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
+            this.dgvHistorialPedidos.Size = new System.Drawing.Size(210, 285);
+            this.dgvHistorialPedidos.TabIndex = 13;
+            // 
+            // FormCierreCaja
+            // 
+            this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
+            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+            this.ClientSize = new System.Drawing.Size(622, 360);
+            this.Controls.Add(this.tabControl1);
+            this.Name = "FormCierreCaja";
+            this.Text = "FormCierreCaja";
+            this.Load += new System.EventHandler(this.FormCierreCaja_Load);
+            this.tabControl1.ResumeLayout(false);
+            this.tabCaja.ResumeLayout(false);
+            this.tabCaja.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvPagos)).EndInit();
+            this.tabClientes.ResumeLayout(false);
+            this.tabClientes.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvHistorialPedidos)).EndInit();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvClientes)).EndInit();
+            this.ResumeLayout(false);
+        }
+
+        #endregion
+
+        private System.Windows.Forms.TabControl tabControl1;
+        private System.Windows.Forms.TabPage tabCaja;
+        private System.Windows.Forms.TabPage tabClientes;
+        private System.Windows.Forms.Label lblFecha;
+        private System.Windows.Forms.DateTimePicker dtpFechaCaja;
+        private System.Windows.Forms.Button btnConsultarCaja;
+        private System.Windows.Forms.DataGridView dgvPagos;
+        private System.Windows.Forms.Label lblEfectivo;
+        private System.Windows.Forms.Label lblTarjeta;
+        private System.Windows.Forms.Label lblTransferencia;
+        private System.Windows.Forms.Label lblTotalGeneral;
+        private System.Windows.Forms.Label lblNom;
+        private System.Windows.Forms.TextBox txtNombre;
+        private System.Windows.Forms.Label lblApe;
+        private System.Windows.Forms.TextBox txtApellido;
+        private System.Windows.Forms.Label lblTel;
+        private System.Windows.Forms.TextBox txtTelefono;
+        private System.Windows.Forms.Label lblDir;
+        private System.Windows.Forms.TextBox txtDireccion;
+        private System.Windows.Forms.Button btnGuardarCli;
+        private System.Windows.Forms.Button btnEditarCli;
+        private System.Windows.Forms.Button btnLimpiarCli;
+        private System.Windows.Forms.DataGridView dgvClientes;
+        private System.Windows.Forms.Label lblHistorial;
+        private System.Windows.Forms.DataGridView dgvHistorialPedidos;
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\FormCocina.cs ===
+
+using System;
+using System.Data;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class FormCocina : Form
+    {
+        public FormCocina()
+        {
+            InitializeComponent();
+        }
+
+        private void FormCocina_Load(object sender, EventArgs e)
+        {
+            CargarPedidosPendientes();
+        }
+
+        private void CargarPedidosPendientes()
+        {
+            try
+            {
+                dgvPedidos.SelectionChanged -= dgvPedidos_SelectionChanged;
+
+                DataTable dtPedidos = CocinaDAL.ObtenerPedidosPendientes();
+                dgvPedidos.DataSource = dtPedidos;
+
+                if (dgvPedidos.Rows.Count > 0)
+                {
+                    dgvPedidos.Rows[0].Selected = true;
+                    MostrarDetalleSeleccionado();
+                }
+                else
+                {
+                    dgvDetalle.DataSource = null;
+                    lblDetalle.Text = "Sin pedidos pendientes";
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al cargar pedidos pendientes: " + ex.Message, "Error SQL", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                dgvPedidos.SelectionChanged += dgvPedidos_SelectionChanged;
+            }
+        }
+
+        private void MostrarDetalleSeleccionado()
+        {
+            if (dgvPedidos.CurrentRow != null && dgvPedidos.CurrentRow.Cells["Pedido #"].Value != null)
+            {
+                int idPedido = Convert.ToInt32(dgvPedidos.CurrentRow.Cells["Pedido #"].Value);
+                lblDetalle.Text = $"Productos a Preparar (Pedido #{idPedido})";
+                dgvDetalle.DataSource = CocinaDAL.ObtenerDetallePedido(idPedido);
+            }
+        }
+
+        private void dgvPedidos_SelectionChanged(object sender, EventArgs e)
+        {
+            MostrarDetalleSeleccionado();
+        }
+
+        private void btnEntregar_Click(object sender, EventArgs e)
+        {
+            if (dgvPedidos.CurrentRow == null || dgvPedidos.CurrentRow.Cells["Pedido #"].Value == null)
+            {
+                MessageBox.Show("Seleccione un pedido pendiente de la lista.", "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            int idPedido = Convert.ToInt32(dgvPedidos.CurrentRow.Cells["Pedido #"].Value);
+
+            if (CocinaDAL.MarcarComoEntregado(idPedido))
+            {
+                MessageBox.Show($"Pedido #{idPedido} marcado como ENTREGADO.", "Orden Lista", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                CargarPedidosPendientes();
+            }
+        }
+
+        private void btnCancelarPedido_Click(object sender, EventArgs e)
+        {
+            if (dgvPedidos.CurrentRow == null || dgvPedidos.CurrentRow.Cells["Pedido #"].Value == null)
+            {
+                MessageBox.Show("Seleccione el pedido que desea cancelar.", "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            int idPedido = Convert.ToInt32(dgvPedidos.CurrentRow.Cells["Pedido #"].Value);
+            var confirm = MessageBox.Show($"¿Cancelar el Pedido #{idPedido}? Se devolverán los productos al inventario.",
+                                          "Confirmar Cancelación", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+
+            if (confirm == DialogResult.Yes)
+            {
+                try
+                {
+                    CocinaDAL.CancelarPedido(idPedido);
+                    MessageBox.Show($"Pedido #{idPedido} cancelado y stock restaurado.", "Pedido Cancelado", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    CargarPedidosPendientes();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Error al cancelar pedido: " + ex.Message, "Error SQL", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private void btnRefrescar_Click(object sender, EventArgs e)
+        {
+            CargarPedidosPendientes();
+        }
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\FormCocina.Designer.cs ===
+
+namespace FormCRUDB
+{
+    partial class FormCocina
+    {
+        private System.ComponentModel.IContainer components = null;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && (components != null))
+            {
+                components.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        #region Windows Form Designer generated code
+
+        private void InitializeComponent()
+        {
+            this.dgvPedidos = new System.Windows.Forms.DataGridView();
+            this.dgvDetalle = new System.Windows.Forms.DataGridView();
+            this.lblPedidos = new System.Windows.Forms.Label();
+            this.lblDetalle = new System.Windows.Forms.Label();
+            this.btnEntregar = new System.Windows.Forms.Button();
+            this.btnCancelarPedido = new System.Windows.Forms.Button();
+            this.btnRefrescar = new System.Windows.Forms.Button();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvPedidos)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvDetalle)).BeginInit();
+            this.SuspendLayout();
+            // 
+            // lblPedidos
+            // 
+            this.lblPedidos.AutoSize = true;
+            this.lblPedidos.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Bold);
+            this.lblPedidos.ForeColor = System.Drawing.Color.White;
+            this.lblPedidos.Location = new System.Drawing.Point(12, 10);
+            this.lblPedidos.Name = "lblPedidos";
+            this.lblPedidos.Size = new System.Drawing.Size(141, 19);
+            this.lblPedidos.TabIndex = 0;
+            this.lblPedidos.Text = "Pedidos Pendientes";
+            // 
+            // lblDetalle
+            // 
+            this.lblDetalle.AutoSize = true;
+            this.lblDetalle.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Bold);
+            this.lblDetalle.ForeColor = System.Drawing.Color.White;
+            this.lblDetalle.Location = new System.Drawing.Point(335, 10);
+            this.lblDetalle.Name = "lblDetalle";
+            this.lblDetalle.Size = new System.Drawing.Size(185, 19);
+            this.lblDetalle.TabIndex = 1;
+            this.lblDetalle.Text = "Productos a Preparar (Orden)";
+            // 
+            // dgvPedidos
+            // 
+            this.dgvPedidos.AllowUserToAddRows = false;
+            this.dgvPedidos.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.Fill;
+            this.dgvPedidos.BackgroundColor = System.Drawing.Color.White;
+            this.dgvPedidos.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+            this.dgvPedidos.Location = new System.Drawing.Point(12, 34);
+            this.dgvPedidos.MultiSelect = false;
+            this.dgvPedidos.Name = "dgvPedidos";
+            this.dgvPedidos.ReadOnly = true;
+            this.dgvPedidos.RowHeadersVisible = false;
+            this.dgvPedidos.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
+            this.dgvPedidos.Size = new System.Drawing.Size(310, 265);
+            this.dgvPedidos.TabIndex = 2;
+            this.dgvPedidos.SelectionChanged += new System.EventHandler(this.dgvPedidos_SelectionChanged);
+            // 
+            // dgvDetalle
+            // 
+            this.dgvDetalle.AllowUserToAddRows = false;
+            this.dgvDetalle.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.Fill;
+            this.dgvDetalle.BackgroundColor = System.Drawing.Color.White;
+            this.dgvDetalle.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+            this.dgvDetalle.Location = new System.Drawing.Point(335, 34);
+            this.dgvDetalle.MultiSelect = false;
+            this.dgvDetalle.Name = "dgvDetalle";
+            this.dgvDetalle.ReadOnly = true;
+            this.dgvDetalle.RowHeadersVisible = false;
+            this.dgvDetalle.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
+            this.dgvDetalle.Size = new System.Drawing.Size(275, 265);
+            this.dgvDetalle.TabIndex = 3;
+            // 
+            // btnEntregar
+            // 
+            this.btnEntregar.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(39)))), ((int)(((byte)(174)))), ((int)(((byte)(96)))));
+            this.btnEntregar.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnEntregar.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+            this.btnEntregar.ForeColor = System.Drawing.Color.White;
+            this.btnEntregar.Location = new System.Drawing.Point(335, 312);
+            this.btnEntregar.Name = "btnEntregar";
+            this.btnEntregar.Size = new System.Drawing.Size(165, 35);
+            this.btnEntregar.TabIndex = 4;
+            this.btnEntregar.Text = "Marcar Entregado";
+            this.btnEntregar.UseVisualStyleBackColor = false;
+            this.btnEntregar.Click += new System.EventHandler(this.btnEntregar_Click);
+            // 
+            // btnCancelarPedido
+            // 
+            this.btnCancelarPedido.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(192)))), ((int)(((byte)(57)))), ((int)(((byte)(43)))));
+            this.btnCancelarPedido.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnCancelarPedido.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+            this.btnCancelarPedido.ForeColor = System.Drawing.Color.White;
+            this.btnCancelarPedido.Location = new System.Drawing.Point(506, 312);
+            this.btnCancelarPedido.Name = "btnCancelarPedido";
+            this.btnCancelarPedido.Size = new System.Drawing.Size(104, 35);
+            this.btnCancelarPedido.TabIndex = 5;
+            this.btnCancelarPedido.Text = "Cancelar";
+            this.btnCancelarPedido.UseVisualStyleBackColor = false;
+            this.btnCancelarPedido.Click += new System.EventHandler(this.btnCancelarPedido_Click);
+            // 
+            // btnRefrescar
+            // 
+            this.btnRefrescar.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(52)))), ((int)(((byte)(73)))), ((int)(((byte)(94)))));
+            this.btnRefrescar.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnRefrescar.Font = new System.Drawing.Font("Segoe UI", 9F, System.Drawing.FontStyle.Bold);
+            this.btnRefrescar.ForeColor = System.Drawing.Color.White;
+            this.btnRefrescar.Location = new System.Drawing.Point(12, 312);
+            this.btnRefrescar.Name = "btnRefrescar";
+            this.btnRefrescar.Size = new System.Drawing.Size(130, 35);
+            this.btnRefrescar.TabIndex = 6;
+            this.btnRefrescar.Text = "Actualizar Lista";
+            this.btnRefrescar.UseVisualStyleBackColor = false;
+            this.btnRefrescar.Click += new System.EventHandler(this.btnRefrescar_Click);
+            // 
+            // FormCocina
+            // 
+            this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
+            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+            this.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(47)))), ((int)(((byte)(49)))), ((int)(((byte)(54)))));
+            this.ClientSize = new System.Drawing.Size(622, 360);
+            this.Controls.Add(this.btnRefrescar);
+            this.Controls.Add(this.btnCancelarPedido);
+            this.Controls.Add(this.btnEntregar);
+            this.Controls.Add(this.dgvDetalle);
+            this.Controls.Add(this.dgvPedidos);
+            this.Controls.Add(this.lblDetalle);
+            this.Controls.Add(this.lblPedidos);
+            this.Name = "FormCocina";
+            this.Text = "FormCocina";
+            this.Load += new System.EventHandler(this.FormCocina_Load);
+            ((System.ComponentModel.ISupportInitialize)(this.dgvPedidos)).EndInit();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvDetalle)).EndInit();
+            this.ResumeLayout(false);
+            this.PerformLayout();
+        }
+
+        #endregion
+
+        private System.Windows.Forms.DataGridView dgvPedidos;
+        private System.Windows.Forms.DataGridView dgvDetalle;
+        private System.Windows.Forms.Label lblPedidos;
+        private System.Windows.Forms.Label lblDetalle;
+        private System.Windows.Forms.Button btnEntregar;
+        private System.Windows.Forms.Button btnCancelarPedido;
+        private System.Windows.Forms.Button btnRefrescar;
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\FormVentas.cs ===
+
+using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class FormVentas : Form
+    {
+        private List<Producto> listaProductosBase = new List<Producto>();
+        private decimal totalAcumulado = 0.00m;
+
+        public FormVentas()
+        {
+            InitializeComponent();
+        }
+
+        private void FormVentas_Load(object sender, EventArgs e)
+        {
+            ConfigurarGridTicket();
+            CargarCombosVenta();
+            CargarProductosDesdeBD();
+            MostrarBotonesProductos(listaProductosBase);
+        }
+
+        private void CargarCombosVenta()
+        {
+            try
+            {
+                // Cargar clientes desde CafeteriaDB
+                cmbCliente.DataSource = VentaDAL.ObtenerClientes();
+                cmbCliente.DisplayMember = "NombreCompleto";
+                cmbCliente.ValueMember = "Id_cliente";
+
+                // Cargar métodos de pago disponibles
+                cmbMetodoPago.Items.Clear();
+                cmbMetodoPago.Items.AddRange(new object[] { "Efectivo", "Tarjeta", "Transferencia" });
+                cmbMetodoPago.SelectedIndex = 0;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error al cargar clientes: " + ex.Message, "Error SQL", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void ConfigurarGridTicket()
+        {
+            dgvTicket.Columns.Clear();
+            dgvTicket.Columns.Add("Id", "ID");
+            dgvTicket.Columns.Add("Producto", "Producto");
+            dgvTicket.Columns.Add("Precio", "Precio Unit.");
+            dgvTicket.Columns.Add("Cantidad", "Cant.");
+            dgvTicket.Columns.Add("Subtotal", "Subtotal");
+
+            dgvTicket.Columns["Id"].Visible = false;
+            dgvTicket.AllowUserToAddRows = false; // Quita la fila vacía (*) de abajo
+            dgvTicket.ReadOnly = true;
+            dgvTicket.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            dgvTicket.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        }
+
+        private void CargarProductosDesdeBD()
+        {
+            listaProductosBase = ProductoDAL.ObtenerProductos();
+        }
+
+        private void MostrarBotonesProductos(List<Producto> productosFiltrados)
+        {
+            flpProductos.Controls.Clear();
+
+            foreach (var item in productosFiltrados)
+            {
+                Button btn = new Button
+                {
+                    Width = 130,
+                    Height = 90,
+                    Text = $"{item.Nombre}\n${item.Precio:0.00}\n(Stock: {item.Cantidad})",
+                    Tag = item,
+                    BackColor = item.Cantidad > 0 ? Color.FromArgb(45, 52, 54) : Color.FromArgb(178, 190, 195),
+                    ForeColor = Color.White,
+                    FlatStyle = FlatStyle.Flat,
+                    Font = new Font("Segoe UI", 9, FontStyle.Bold),
+                    Margin = new Padding(8),
+                    Enabled = item.Cantidad > 0
+                };
+
+                btn.FlatAppearance.BorderSize = 0;
+                btn.Click += BotonProducto_Click;
+                flpProductos.Controls.Add(btn);
+            }
+        }
+
+        private void BotonProducto_Click(object sender, EventArgs e)
+        {
+            Button btnPresionado = (Button)sender;
+            Producto p = (Producto)btnPresionado.Tag;
+
+            foreach (DataGridViewRow row in dgvTicket.Rows)
+            {
+                if (Convert.ToInt32(row.Cells["Id"].Value) == p.Id)
+                {
+                    int cantActual = Convert.ToInt32(row.Cells["Cantidad"].Value);
+
+                    if (cantActual + 1 > p.Cantidad)
+                    {
+                        MessageBox.Show("No hay suficiente stock disponible.", "Límite Alcanzado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+
+                    row.Cells["Cantidad"].Value = cantActual + 1;
+                    row.Cells["Subtotal"].Value = (cantActual + 1) * p.Precio;
+                    CalcularTotal();
+                    return;
+                }
+            }
+
+            dgvTicket.Rows.Add(p.Id, p.Nombre, p.Precio, 1, p.Precio);
+            CalcularTotal();
+        }
+
+        private void CalcularTotal()
+        {
+            totalAcumulado = 0;
+            foreach (DataGridViewRow row in dgvTicket.Rows)
+            {
+                if (row.Cells["Subtotal"].Value != null)
+                {
+                    totalAcumulado += Convert.ToDecimal(row.Cells["Subtotal"].Value);
+                }
+            }
+            lblTotal.Text = $"Total: ${totalAcumulado:0.00}";
+        }
+
+        // --- FILTROS DE CATEGORÍA ---
+
+        private void btnCatTodos_Click(object sender, EventArgs e)
+        {
+            MostrarBotonesProductos(listaProductosBase);
+        }
+
+        private void btnCatCalientes_Click(object sender, EventArgs e)
+        {
+            var filtrados = listaProductosBase.Where(p => p.Categoria.ToLower().Contains("caliente")).ToList();
+            MostrarBotonesProductos(filtrados);
+        }
+
+        private void btnCatFrias_Click(object sender, EventArgs e)
+        {
+            var filtrados = listaProductosBase.Where(p => p.Categoria.ToLower().Contains("fría") || p.Categoria.ToLower().Contains("fria")).ToList();
+            MostrarBotonesProductos(filtrados);
+        }
+
+        private void btnCatPanaderia_Click(object sender, EventArgs e)
+        {
+            var filtrados = listaProductosBase.Where(p => p.Categoria.ToLower().Contains("reposter") || p.Categoria.ToLower().Contains("panader")).ToList();
+            MostrarBotonesProductos(filtrados);
+        }
+
+        private void btnCatPostres_Click(object sender, EventArgs e)
+        {
+            var filtrados = listaProductosBase.Where(p => p.Categoria.ToLower().Contains("snack") || p.Categoria.ToLower().Contains("postre")).ToList();
+            MostrarBotonesProductos(filtrados);
+        }
+
+        // --- PROCESAR VENTA Y QUITAR ITEM ---
+
+        private void btnProcesar_Click(object sender, EventArgs e)
+        {
+            if (dgvTicket.Rows.Count == 0 || (dgvTicket.Rows.Count == 1 && dgvTicket.Rows[0].IsNewRow))
+            {
+                MessageBox.Show("No hay productos seleccionados para generar el ticket.", "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            if (cmbCliente.SelectedValue == null)
+            {
+                MessageBox.Show("Seleccione un cliente antes de procesar la venta.", "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            DataTable dtVista = new DataTable();
+            dtVista.Columns.Add("Id", typeof(int));
+            dtVista.Columns.Add("Producto", typeof(string));
+            dtVista.Columns.Add("Cantidad", typeof(int));
+            dtVista.Columns.Add("Precio", typeof(decimal));
+            dtVista.Columns.Add("Subtotal", typeof(decimal));
+
+            foreach (DataGridViewRow row in dgvTicket.Rows)
+            {
+                if (row.Cells["Producto"].Value != null && !row.IsNewRow)
+                {
+                    dtVista.Rows.Add(
+                        Convert.ToInt32(row.Cells["Id"].Value),
+                        row.Cells["Producto"].Value.ToString(),
+                        Convert.ToInt32(row.Cells["Cantidad"].Value),
+                        Convert.ToDecimal(row.Cells["Precio"].Value),
+                        Convert.ToDecimal(row.Cells["Subtotal"].Value)
+                    );
+                }
+            }
+
+            using (frmTicket vistaTicket = new frmTicket(dtVista, totalAcumulado))
+            {
+                if (vistaTicket.ShowDialog() == DialogResult.OK)
+                {
+                    try
+                    {
+                        int idCliente = Convert.ToInt32(cmbCliente.SelectedValue);
+                        string metodoPago = cmbMetodoPago.Text;
+
+                        int idPedidoGenerado = VentaDAL.RegistrarVentaCompleta(idCliente, dtVista, totalAcumulado, metodoPago);
+
+                        MessageBox.Show($"¡Pedido #{idPedidoGenerado} registrado con éxito!\nInventario actualizado y pago guardado.",
+                                        "Venta Completada", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                        // Limpiar orden actual y recargar stock de los botones
+                        dgvTicket.Rows.Clear();
+                        CalcularTotal();
+                        CargarProductosDesdeBD();
+                        MostrarBotonesProductos(listaProductosBase);
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show("Error al registrar la venta en SQL Server:\n" + ex.Message,
+                                        "Error de Base de Datos", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                }
+            }
+        }
+
+        private void btnEliminarProducto_Click(object sender, EventArgs e)
+        {
+            if (dgvTicket.CurrentRow != null && !dgvTicket.CurrentRow.IsNewRow)
+            {
+                DataGridViewRow fila = dgvTicket.CurrentRow;
+                int cantidadActual = Convert.ToInt32(fila.Cells["Cantidad"].Value);
+                decimal precioUnitario = Convert.ToDecimal(fila.Cells["Precio"].Value);
+
+                if (cantidadActual > 1)
+                {
+                    int nuevaCantidad = cantidadActual - 1;
+                    fila.Cells["Cantidad"].Value = nuevaCantidad;
+                    fila.Cells["Subtotal"].Value = nuevaCantidad * precioUnitario;
+                }
+                else
+                {
+                    dgvTicket.Rows.Remove(fila);
+                }
+
+                CalcularTotal();
+            }
+            else
+            {
+                MessageBox.Show("Por favor, selecciona un producto de la tabla para eliminar.",
+                                "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+    }
+}
+
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\FormVentas.Designer.cs ===
+
+namespace FormCRUDB
+{
+    partial class FormVentas
+    {
+        /// <summary>
+        /// Required designer variable.
+        /// </summary>
+        private System.ComponentModel.IContainer components = null;
+
+        /// <summary>
+        /// Clean up any resources being used.
+        /// </summary>
+        /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && (components != null))
+            {
+                components.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        #region Windows Form Designer generated code
+
+        /// <summary>
+        /// Required method for Designer support - do not modify
+        /// the contents of this method with the code editor.
+        /// </summary>
+        private void InitializeComponent()
+        {
+            this.panelCategorias = new System.Windows.Forms.Panel();
+            this.btnCatPostres = new System.Windows.Forms.Button();
+            this.btnCatTodos = new System.Windows.Forms.Button();
+            this.btnCatPanaderia = new System.Windows.Forms.Button();
+            this.btnCatCalientes = new System.Windows.Forms.Button();
+            this.btnCatFrias = new System.Windows.Forms.Button();
+            this.panelTicket = new System.Windows.Forms.Panel();
+            this.cmbMetodoPago = new System.Windows.Forms.ComboBox();
+            this.cmbCliente = new System.Windows.Forms.ComboBox();
+            this.btnEliminarProducto = new System.Windows.Forms.Button();
+            this.btnProcesar = new System.Windows.Forms.Button();
+            this.lblTotal = new System.Windows.Forms.Label();
+            this.dgvTicket = new System.Windows.Forms.DataGridView();
+            this.flpProductos = new System.Windows.Forms.FlowLayoutPanel();
+            this.panel3 = new System.Windows.Forms.Panel();
+            this.panelCategorias.SuspendLayout();
+            this.panelTicket.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvTicket)).BeginInit();
+            this.panel3.SuspendLayout();
+            this.SuspendLayout();
+            // 
+            // panelCategorias
+            // 
+            this.panelCategorias.Controls.Add(this.btnCatPostres);
+            this.panelCategorias.Controls.Add(this.btnCatTodos);
+            this.panelCategorias.Controls.Add(this.btnCatPanaderia);
+            this.panelCategorias.Controls.Add(this.btnCatCalientes);
+            this.panelCategorias.Controls.Add(this.btnCatFrias);
+            this.panelCategorias.Location = new System.Drawing.Point(12, 12);
+            this.panelCategorias.Name = "panelCategorias";
+            this.panelCategorias.Size = new System.Drawing.Size(140, 426);
+            this.panelCategorias.TabIndex = 0;
+            // 
+            // btnCatPostres
+            // 
+            this.btnCatPostres.Location = new System.Drawing.Point(19, 227);
+            this.btnCatPostres.Name = "btnCatPostres";
+            this.btnCatPostres.Size = new System.Drawing.Size(75, 23);
+            this.btnCatPostres.TabIndex = 5;
+            this.btnCatPostres.Text = "Postres";
+            this.btnCatPostres.UseVisualStyleBackColor = true;
+            this.btnCatPostres.Click += new System.EventHandler(this.btnCatPostres_Click);
+            // 
+            // btnCatTodos
+            // 
+            this.btnCatTodos.Location = new System.Drawing.Point(19, 16);
+            this.btnCatTodos.Name = "btnCatTodos";
+            this.btnCatTodos.Size = new System.Drawing.Size(75, 23);
+            this.btnCatTodos.TabIndex = 1;
+            this.btnCatTodos.Text = "Todos";
+            this.btnCatTodos.UseVisualStyleBackColor = true;
+            this.btnCatTodos.Click += new System.EventHandler(this.btnCatTodos_Click);
+            // 
+            // btnCatPanaderia
+            // 
+            this.btnCatPanaderia.Location = new System.Drawing.Point(19, 175);
+            this.btnCatPanaderia.Name = "btnCatPanaderia";
+            this.btnCatPanaderia.Size = new System.Drawing.Size(75, 23);
+            this.btnCatPanaderia.TabIndex = 4;
+            this.btnCatPanaderia.Text = "Panaderia";
+            this.btnCatPanaderia.UseVisualStyleBackColor = true;
+            this.btnCatPanaderia.Click += new System.EventHandler(this.btnCatPanaderia_Click);
+            // 
+            // btnCatCalientes
+            // 
+            this.btnCatCalientes.Location = new System.Drawing.Point(19, 63);
+            this.btnCatCalientes.Name = "btnCatCalientes";
+            this.btnCatCalientes.Size = new System.Drawing.Size(96, 23);
+            this.btnCatCalientes.TabIndex = 2;
+            this.btnCatCalientes.Text = "BebidasCalientes";
+            this.btnCatCalientes.UseVisualStyleBackColor = true;
+            this.btnCatCalientes.Click += new System.EventHandler(this.btnCatCalientes_Click);
+            // 
+            // btnCatFrias
+            // 
+            this.btnCatFrias.Location = new System.Drawing.Point(19, 118);
+            this.btnCatFrias.Name = "btnCatFrias";
+            this.btnCatFrias.Size = new System.Drawing.Size(83, 23);
+            this.btnCatFrias.TabIndex = 3;
+            this.btnCatFrias.Text = "BebidasFrias";
+            this.btnCatFrias.UseVisualStyleBackColor = true;
+            this.btnCatFrias.Click += new System.EventHandler(this.btnCatFrias_Click);
+            // 
+            // panelTicket
+            // 
+            this.panelTicket.Controls.Add(this.cmbMetodoPago);
+            this.panelTicket.Controls.Add(this.cmbCliente);
+            this.panelTicket.Controls.Add(this.btnEliminarProducto);
+            this.panelTicket.Controls.Add(this.btnProcesar);
+            this.panelTicket.Controls.Add(this.lblTotal);
+            this.panelTicket.Controls.Add(this.dgvTicket);
+            this.panelTicket.Location = new System.Drawing.Point(599, 12);
+            this.panelTicket.Name = "panelTicket";
+            this.panelTicket.Size = new System.Drawing.Size(189, 426);
+            this.panelTicket.TabIndex = 6;
+            // 
+            // cmbMetodoPago
+            // 
+            this.cmbMetodoPago.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
+            this.cmbMetodoPago.FormattingEnabled = true;
+            this.cmbMetodoPago.Location = new System.Drawing.Point(3, 331);
+            this.cmbMetodoPago.Name = "cmbMetodoPago";
+            this.cmbMetodoPago.Size = new System.Drawing.Size(180, 21);
+            this.cmbMetodoPago.TabIndex = 9;
+            // 
+            // cmbCliente
+            // 
+            this.cmbCliente.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
+            this.cmbCliente.FormattingEnabled = true;
+            this.cmbCliente.Location = new System.Drawing.Point(3, 304);
+            this.cmbCliente.Name = "cmbCliente";
+            this.cmbCliente.Size = new System.Drawing.Size(180, 21);
+            this.cmbCliente.TabIndex = 8;
+            // 
+            // btnEliminarProducto
+            // 
+            this.btnEliminarProducto.Location = new System.Drawing.Point(0, 387);
+            this.btnEliminarProducto.Name = "btnEliminarProducto";
+            this.btnEliminarProducto.Size = new System.Drawing.Size(186, 23);
+            this.btnEliminarProducto.TabIndex = 6;
+            this.btnEliminarProducto.Text = "Eliminar Item";
+            this.btnEliminarProducto.UseVisualStyleBackColor = true;
+            this.btnEliminarProducto.Click += new System.EventHandler(this.btnEliminarProducto_Click);
+            // 
+            // btnProcesar
+            // 
+            this.btnProcesar.Location = new System.Drawing.Point(0, 358);
+            this.btnProcesar.Name = "btnProcesar";
+            this.btnProcesar.Size = new System.Drawing.Size(186, 23);
+            this.btnProcesar.TabIndex = 7;
+            this.btnProcesar.Text = "Procesar Item";
+            this.btnProcesar.UseVisualStyleBackColor = true;
+            this.btnProcesar.Click += new System.EventHandler(this.btnProcesar_Click);
+            // 
+            // lblTotal
+            // 
+            this.lblTotal.AutoSize = true;
+            this.lblTotal.Font = new System.Drawing.Font("Microsoft Sans Serif", 15.75F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblTotal.ForeColor = System.Drawing.SystemColors.ButtonFace;
+            this.lblTotal.Location = new System.Drawing.Point(18, 16);
+            this.lblTotal.Name = "lblTotal";
+            this.lblTotal.Size = new System.Drawing.Size(131, 25);
+            this.lblTotal.TabIndex = 1;
+            this.lblTotal.Text = "Total:$0.00";
+            // 
+            // dgvTicket
+            // 
+            this.dgvTicket.AutoSizeColumnsMode = System.Windows.Forms.DataGridViewAutoSizeColumnsMode.Fill;
+            this.dgvTicket.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+            this.dgvTicket.Location = new System.Drawing.Point(6, 63);
+            this.dgvTicket.Name = "dgvTicket";
+            this.dgvTicket.Size = new System.Drawing.Size(183, 223);
+            this.dgvTicket.TabIndex = 0;
+            // 
+            // flpProductos
+            // 
+            this.flpProductos.Location = new System.Drawing.Point(20, 16);
+            this.flpProductos.Name = "flpProductos";
+            this.flpProductos.Size = new System.Drawing.Size(415, 394);
+            this.flpProductos.TabIndex = 0;
+            // 
+            // panel3
+            // 
+            this.panel3.Controls.Add(this.flpProductos);
+            this.panel3.Location = new System.Drawing.Point(158, 12);
+            this.panel3.Name = "panel3";
+            this.panel3.Size = new System.Drawing.Size(438, 426);
+            this.panel3.TabIndex = 7;
+            // 
+            // FormVentas
+            // 
+            this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
+            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+            this.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(47)))), ((int)(((byte)(49)))), ((int)(((byte)(54)))));
+            this.ClientSize = new System.Drawing.Size(800, 450);
+            this.Controls.Add(this.panel3);
+            this.Controls.Add(this.panelTicket);
+            this.Controls.Add(this.panelCategorias);
+            this.Name = "FormVentas";
+            this.Text = "FormVentas";
+            this.Load += new System.EventHandler(this.FormVentas_Load);
+            this.panelCategorias.ResumeLayout(false);
+            this.panelTicket.ResumeLayout(false);
+            this.panelTicket.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvTicket)).EndInit();
+            this.panel3.ResumeLayout(false);
+            this.ResumeLayout(false);
+
+        }
+
+        #endregion
+
+        private System.Windows.Forms.Panel panelCategorias;
+        private System.Windows.Forms.Button btnCatPostres;
+        private System.Windows.Forms.Button btnCatTodos;
+        private System.Windows.Forms.Button btnCatPanaderia;
+        private System.Windows.Forms.Button btnCatCalientes;
+        private System.Windows.Forms.Button btnCatFrias;
+        private System.Windows.Forms.Panel panelTicket;
+        private System.Windows.Forms.FlowLayoutPanel flpProductos;
+        private System.Windows.Forms.Panel panel3;
+        private System.Windows.Forms.DataGridView dgvTicket;
+        private System.Windows.Forms.Label lblTotal;
+        private System.Windows.Forms.Button btnEliminarProducto;
+        private System.Windows.Forms.Button btnProcesar;
+        private System.Windows.Forms.ComboBox cmbMetodoPago;
+        private System.Windows.Forms.ComboBox cmbCliente;
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\frmBienvenida.cs ===
+
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Data;
+using System.Drawing;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class frmBienvenida : Form
+    {
+        public frmBienvenida()
+        {
+            //Se aplica el tema al incio de la aplicación, antes de que se muestre la pantalla de bienvenida
+            InitializeComponent();
+            TemaCafeteria.AplicarTema(this);
+        }
+
+        private void timerCarga_Tick(object sender, EventArgs e)
+        {
+            if (progressBar1.Value < 100)
+            {
+                // Incrementar la barra de progreso
+                progressBar1.Value += 2;
+                lblPorcentaje.Text = progressBar1.Value + "%";
+
+                // Cambiar el mensaje según el avance
+                if (progressBar1.Value == 20)
+                {
+                    lblEstado.Text = "Conectando con SQL Server...";
+                }
+                else if (progressBar1.Value == 50)
+                {
+                    lblEstado.Text = "Verificando stock e inventario...";
+                }
+                else if (progressBar1.Value == 80)
+                {
+                    lblEstado.Text = "Cargando interfaz del punto de venta...";
+                }
+            }
+            else
+            {
+                // Detener temporizador
+                timerCarga.Stop();
+
+                // Instanciar y abrir la vista principal
+                frmPrincipal principal = new frmPrincipal();
+                principal.Show();
+
+                // Ocultar la pantalla de bienvenida
+                this.Hide();
+            }
+
+             }
+
+
+        private void frmBienvenida_Load(object sender, EventArgs e)
+        {
+            timerCarga.Start();
+        }
+    }
+}
+
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\frmBienvenida.Designer.cs ===
+
+namespace FormCRUDB
+{
+    partial class frmBienvenida
+    {
+        /// <summary>
+        /// Required designer variable.
+        /// </summary>
+        private System.ComponentModel.IContainer components = null;
+
+        /// <summary>
+        /// Clean up any resources being used.
+        /// </summary>
+        /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && (components != null))
+            {
+                components.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        #region Windows Form Designer generated code
+
+        /// <summary>
+        /// Required method for Designer support - do not modify
+        /// the contents of this method with the code editor.
+        /// </summary>
+        private void InitializeComponent()
+        {
+            this.components = new System.ComponentModel.Container();
+            this.lblTituloSC = new System.Windows.Forms.Label();
+            this.lblEstado = new System.Windows.Forms.Label();
+            this.lblPorcentaje = new System.Windows.Forms.Label();
+            this.progressBar1 = new System.Windows.Forms.ProgressBar();
+            this.timerCarga = new System.Windows.Forms.Timer(this.components);
+            this.SuspendLayout();
+            // 
+            // lblTituloSC
+            // 
+            this.lblTituloSC.AutoSize = true;
+            this.lblTituloSC.Font = new System.Drawing.Font("Consolas", 15.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblTituloSC.ForeColor = System.Drawing.SystemColors.ControlLight;
+            this.lblTituloSC.Location = new System.Drawing.Point(75, 9);
+            this.lblTituloSC.Name = "lblTituloSC";
+            this.lblTituloSC.Size = new System.Drawing.Size(452, 24);
+            this.lblTituloSC.TabIndex = 0;
+            this.lblTituloSC.Text = "☕ BIENVENIDO AL SISTEMA DE CAFETERÍA";
+            // 
+            // lblEstado
+            // 
+            this.lblEstado.AutoSize = true;
+            this.lblEstado.Font = new System.Drawing.Font("Arial Narrow", 9.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblEstado.ForeColor = System.Drawing.SystemColors.HighlightText;
+            this.lblEstado.Location = new System.Drawing.Point(171, 214);
+            this.lblEstado.Name = "lblEstado";
+            this.lblEstado.Size = new System.Drawing.Size(224, 16);
+            this.lblEstado.TabIndex = 1;
+            this.lblEstado.Text = "Cargando componentes de la base de datos...";
+            // 
+            // lblPorcentaje
+            // 
+            this.lblPorcentaje.AutoSize = true;
+            this.lblPorcentaje.Font = new System.Drawing.Font("Consolas", 14.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblPorcentaje.ForeColor = System.Drawing.SystemColors.HighlightText;
+            this.lblPorcentaje.Location = new System.Drawing.Point(261, 230);
+            this.lblPorcentaje.Name = "lblPorcentaje";
+            this.lblPorcentaje.Size = new System.Drawing.Size(30, 22);
+            this.lblPorcentaje.TabIndex = 2;
+            this.lblPorcentaje.Text = "0%";
+            // 
+            // progressBar1
+            // 
+            this.progressBar1.Location = new System.Drawing.Point(173, 161);
+            this.progressBar1.Name = "progressBar1";
+            this.progressBar1.Size = new System.Drawing.Size(222, 23);
+            this.progressBar1.Style = System.Windows.Forms.ProgressBarStyle.Continuous;
+            this.progressBar1.TabIndex = 3;
+            // 
+            // timerCarga
+            // 
+            this.timerCarga.Enabled = true;
+            this.timerCarga.Interval = 30;
+            this.timerCarga.Tick += new System.EventHandler(this.timerCarga_Tick);
+            // 
+            // frmBienvenida
+            // 
+            this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
+            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+            this.BackColor = System.Drawing.SystemColors.ControlDarkDark;
+            this.ClientSize = new System.Drawing.Size(600, 350);
+            this.Controls.Add(this.progressBar1);
+            this.Controls.Add(this.lblPorcentaje);
+            this.Controls.Add(this.lblEstado);
+            this.Controls.Add(this.lblTituloSC);
+            this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
+            this.Name = "frmBienvenida";
+            this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
+            this.Text = "frmBienvenida";
+            this.Load += new System.EventHandler(this.frmBienvenida_Load);
+            this.ResumeLayout(false);
+            this.PerformLayout();
+
+        }
+
+        #endregion
+
+        private System.Windows.Forms.Label lblTituloSC;
+        private System.Windows.Forms.Label lblEstado;
+        private System.Windows.Forms.Label lblPorcentaje;
+        private System.Windows.Forms.ProgressBar progressBar1;
+        private System.Windows.Forms.Timer timerCarga;
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\frmPrincipal.cs ===
+
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class frmPrincipal : Form
+    {
+        private Form formularioActivo = null;
+        private Button botonActivo = null;
+
+        public frmPrincipal()
+        {
+            InitializeComponent();
+        }
+
+        private void ResaltarBotonMenu(object senderBtn)
+        {
+            if (senderBtn != null && senderBtn is Button)
+            {
+                // Restaura el botón anterior al color beige latte
+                if (botonActivo != null)
+                {
+                    botonActivo.BackColor = TemaCafeteria.LatteLateral;
+                    botonActivo.ForeColor = TemaCafeteria.EspressoOscuro;
+                }
+
+                // Ilumina el botón actual en tono caramelo tostado
+                botonActivo = (Button)senderBtn;
+                botonActivo.BackColor = TemaCafeteria.CarameloActivo;
+                botonActivo.ForeColor = TemaCafeteria.EspressoOscuro;
+            }
+        }
+
+        private void AbrirFormularioHijo(Form formularioHijo, string titulo, object botonSender)
+        {
+            if (formularioActivo != null)
+            {
+                formularioActivo.Close();
+            }
+
+            ResaltarBotonMenu(botonSender);
+
+            formularioActivo = formularioHijo;
+            formularioHijo.TopLevel = false;
+            formularioHijo.FormBorderStyle = FormBorderStyle.None;
+            formularioHijo.Dock = DockStyle.Fill;
+
+            // Aplica automáticamente toda la paleta café vintage al módulo hijo
+            TemaCafeteria.AplicarTema(formularioHijo);
+
+            panelContenedor.Controls.Add(formularioHijo);
+            panelContenedor.Tag = formularioHijo;
+            formularioHijo.BringToFront();
+            formularioHijo.Show();
+
+            lblTituloForm.Text = titulo;
+        }
+
+        public void MostrarPantallaInicio()
+        {
+            if (formularioActivo != null)
+            {
+                formularioActivo.Close();
+                formularioActivo = null;
+            }
+
+            if (botonActivo != null)
+            {
+                botonActivo.BackColor = TemaCafeteria.LatteLateral;
+                botonActivo = null;
+            }
+
+            lblTituloForm.Text = "Sistema de Gestión de Cafetería";
+        }
+
+        // --- EVENTOS DE LOS BOTONES DEL MENÚ LATERAL ---
+
+        private void btnVenta_Click(object sender, EventArgs e)
+        {
+            AbrirFormularioHijo(new FormVentas(), "Punto de Venta - Registrador de Pedidos", sender);
+        }
+
+        private void btnInventarioProductos_Click(object sender, EventArgs e)
+        {
+            AbrirFormularioHijo(new Form1(), "Gestión de Productos e Inventario", sender);
+        }
+
+        private void btnCocina_Click(object sender, EventArgs e)
+        {
+            AbrirFormularioHijo(new FormCocina(), "Cocina (Barista) - Pedidos Pendientes", sender);
+        }
+
+        private void btnCierre_Click(object sender, EventArgs e)
+        {
+            AbrirFormularioHijo(new FormCierreCaja(), "Cierre de Caja y Gestión de Clientes", sender);
+        }
+
+        private void btnSesionFuera_Click(object sender, EventArgs e)
+        {
+            this.Close();
+        }
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\frmPrincipal.Designer.cs ===
+
+namespace FormCRUDB
+{
+    partial class frmPrincipal
+    {
+        private System.ComponentModel.IContainer components = null;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && (components != null))
+            {
+                components.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        #region Windows Form Designer generated code
+
+        private void InitializeComponent()
+        {
+            System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(frmPrincipal));
+            this.panel1 = new System.Windows.Forms.Panel();
+            this.btnSesionFuera = new System.Windows.Forms.Button();
+            this.btnCierre = new System.Windows.Forms.Button();
+            this.btnBarista = new System.Windows.Forms.Button();
+            this.btnInventarioProductos = new System.Windows.Forms.Button();
+            this.btnVenta = new System.Windows.Forms.Button();
+            this.lblLogoCafeteria = new System.Windows.Forms.Label();
+            this.panel2 = new System.Windows.Forms.Panel();
+            this.lblTituloForm = new System.Windows.Forms.Label();
+            this.panelContenedor = new System.Windows.Forms.Panel();
+            this.ptbLogoCafeteria = new System.Windows.Forms.PictureBox();
+            this.panel1.SuspendLayout();
+            this.panel2.SuspendLayout();
+            this.panelContenedor.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.ptbLogoCafeteria)).BeginInit();
+            this.SuspendLayout();
+            // 
+            // panel1
+            // 
+            this.panel1.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(234)))), ((int)(((byte)(224)))), ((int)(((byte)(210)))));
+            this.panel1.Controls.Add(this.btnSesionFuera);
+            this.panel1.Controls.Add(this.btnCierre);
+            this.panel1.Controls.Add(this.btnBarista);
+            this.panel1.Controls.Add(this.btnInventarioProductos);
+            this.panel1.Controls.Add(this.btnVenta);
+            this.panel1.Controls.Add(this.lblLogoCafeteria);
+            this.panel1.Dock = System.Windows.Forms.DockStyle.Left;
+            this.panel1.Location = new System.Drawing.Point(0, 0);
+            this.panel1.Name = "panel1";
+            this.panel1.Size = new System.Drawing.Size(185, 480);
+            this.panel1.TabIndex = 0;
+            // 
+            // btnSesionFuera
+            // 
+            this.btnSesionFuera.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left)));
+            this.btnSesionFuera.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(142)))), ((int)(((byte)(53)))), ((int)(((byte)(46)))));
+            this.btnSesionFuera.FlatAppearance.BorderSize = 0;
+            this.btnSesionFuera.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnSesionFuera.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
+            this.btnSesionFuera.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(248)))), ((int)(((byte)(245)))), ((int)(((byte)(240)))));
+            this.btnSesionFuera.Location = new System.Drawing.Point(12, 425);
+            this.btnSesionFuera.Name = "btnSesionFuera";
+            this.btnSesionFuera.Size = new System.Drawing.Size(160, 38);
+            this.btnSesionFuera.TabIndex = 4;
+            this.btnSesionFuera.Text = "Cerrar Sesión";
+            this.btnSesionFuera.UseVisualStyleBackColor = false;
+            this.btnSesionFuera.Click += new System.EventHandler(this.btnSesionFuera_Click);
+            // 
+            // btnCierre
+            // 
+            this.btnCierre.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(234)))), ((int)(((byte)(224)))), ((int)(((byte)(210)))));
+            this.btnCierre.FlatAppearance.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(200)))), ((int)(((byte)(185)))), ((int)(((byte)(166)))));
+            this.btnCierre.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnCierre.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
+            this.btnCierre.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(59)))), ((int)(((byte)(40)))), ((int)(((byte)(30)))));
+            this.btnCierre.Location = new System.Drawing.Point(12, 226);
+            this.btnCierre.Name = "btnCierre";
+            this.btnCierre.Size = new System.Drawing.Size(160, 38);
+            this.btnCierre.TabIndex = 3;
+            this.btnCierre.Text = "Cierre de caja";
+            this.btnCierre.UseVisualStyleBackColor = false;
+            this.btnCierre.Click += new System.EventHandler(this.btnCierre_Click);
+            // 
+            // btnBarista
+            // 
+            this.btnBarista.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(234)))), ((int)(((byte)(224)))), ((int)(((byte)(210)))));
+            this.btnBarista.FlatAppearance.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(200)))), ((int)(((byte)(185)))), ((int)(((byte)(166)))));
+            this.btnBarista.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnBarista.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
+            this.btnBarista.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(59)))), ((int)(((byte)(40)))), ((int)(((byte)(30)))));
+            this.btnBarista.Location = new System.Drawing.Point(12, 179);
+            this.btnBarista.Name = "btnBarista";
+            this.btnBarista.Size = new System.Drawing.Size(160, 38);
+            this.btnBarista.TabIndex = 2;
+            this.btnBarista.Text = "Cocina (Barista)";
+            this.btnBarista.UseVisualStyleBackColor = false;
+            this.btnBarista.Click += new System.EventHandler(this.btnCocina_Click);
+            // 
+            // btnInventarioProductos
+            // 
+            this.btnInventarioProductos.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(234)))), ((int)(((byte)(224)))), ((int)(((byte)(210)))));
+            this.btnInventarioProductos.FlatAppearance.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(200)))), ((int)(((byte)(185)))), ((int)(((byte)(166)))));
+            this.btnInventarioProductos.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnInventarioProductos.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
+            this.btnInventarioProductos.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(59)))), ((int)(((byte)(40)))), ((int)(((byte)(30)))));
+            this.btnInventarioProductos.Location = new System.Drawing.Point(12, 132);
+            this.btnInventarioProductos.Name = "btnInventarioProductos";
+            this.btnInventarioProductos.Size = new System.Drawing.Size(160, 38);
+            this.btnInventarioProductos.TabIndex = 1;
+            this.btnInventarioProductos.Text = "Inventario";
+            this.btnInventarioProductos.UseVisualStyleBackColor = false;
+            this.btnInventarioProductos.Click += new System.EventHandler(this.btnInventarioProductos_Click);
+            // 
+            // btnVenta
+            // 
+            this.btnVenta.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(234)))), ((int)(((byte)(224)))), ((int)(((byte)(210)))));
+            this.btnVenta.FlatAppearance.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(200)))), ((int)(((byte)(185)))), ((int)(((byte)(166)))));
+            this.btnVenta.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnVenta.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
+            this.btnVenta.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(59)))), ((int)(((byte)(40)))), ((int)(((byte)(30)))));
+            this.btnVenta.Location = new System.Drawing.Point(12, 85);
+            this.btnVenta.Name = "btnVenta";
+            this.btnVenta.Size = new System.Drawing.Size(160, 38);
+            this.btnVenta.TabIndex = 0;
+            this.btnVenta.Text = "Ventas";
+            this.btnVenta.UseVisualStyleBackColor = false;
+            this.btnVenta.Click += new System.EventHandler(this.btnVenta_Click);
+            // 
+            // lblLogoCafeteria
+            // 
+            this.lblLogoCafeteria.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(59)))), ((int)(((byte)(40)))), ((int)(((byte)(30)))));
+            this.lblLogoCafeteria.Dock = System.Windows.Forms.DockStyle.Top;
+            this.lblLogoCafeteria.Font = new System.Drawing.Font("Georgia", 12F, System.Drawing.FontStyle.Bold);
+            this.lblLogoCafeteria.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(248)))), ((int)(((byte)(245)))), ((int)(((byte)(240)))));
+            this.lblLogoCafeteria.Location = new System.Drawing.Point(0, 0);
+            this.lblLogoCafeteria.Name = "lblLogoCafeteria";
+            this.lblLogoCafeteria.Size = new System.Drawing.Size(185, 65);
+            this.lblLogoCafeteria.TabIndex = 5;
+            this.lblLogoCafeteria.Text = "CAFETERÍA";
+            this.lblLogoCafeteria.TextAlign = System.Drawing.ContentAlignment.MiddleCenter;
+            // 
+            // panel2
+            // 
+            this.panel2.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(59)))), ((int)(((byte)(40)))), ((int)(((byte)(30)))));
+            this.panel2.Controls.Add(this.lblTituloForm);
+            this.panel2.Dock = System.Windows.Forms.DockStyle.Top;
+            this.panel2.Location = new System.Drawing.Point(185, 0);
+            this.panel2.Name = "panel2";
+            this.panel2.Size = new System.Drawing.Size(655, 65);
+            this.panel2.TabIndex = 1;
+            // 
+            // lblTituloForm
+            // 
+            this.lblTituloForm.AutoSize = true;
+            this.lblTituloForm.Font = new System.Drawing.Font("Georgia", 14F, System.Drawing.FontStyle.Bold);
+            this.lblTituloForm.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(248)))), ((int)(((byte)(245)))), ((int)(((byte)(240)))));
+            this.lblTituloForm.Location = new System.Drawing.Point(22, 20);
+            this.lblTituloForm.Name = "lblTituloForm";
+            this.lblTituloForm.Size = new System.Drawing.Size(322, 23);
+            this.lblTituloForm.TabIndex = 2;
+            this.lblTituloForm.Text = "Sistema de Gestión de Cafetería";
+            // 
+            // panelContenedor
+            // 
+            this.panelContenedor.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(244)))), ((int)(((byte)(239)))), ((int)(((byte)(230)))));
+            this.panelContenedor.Controls.Add(this.ptbLogoCafeteria);
+            this.panelContenedor.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.panelContenedor.Location = new System.Drawing.Point(185, 65);
+            this.panelContenedor.Name = "panelContenedor";
+            this.panelContenedor.Size = new System.Drawing.Size(655, 415);
+            this.panelContenedor.TabIndex = 2;
+            // 
+            // ptbLogoCafeteria
+            // 
+            this.ptbLogoCafeteria.Image = ((System.Drawing.Image)(resources.GetObject("ptbLogoCafeteria.Image")));
+            this.ptbLogoCafeteria.Location = new System.Drawing.Point(6, 3);
+            this.ptbLogoCafeteria.Name = "ptbLogoCafeteria";
+            this.ptbLogoCafeteria.Size = new System.Drawing.Size(637, 409);
+            this.ptbLogoCafeteria.SizeMode = System.Windows.Forms.PictureBoxSizeMode.StretchImage;
+            this.ptbLogoCafeteria.TabIndex = 4;
+            this.ptbLogoCafeteria.TabStop = false;
+            // 
+            // frmPrincipal
+            // 
+            this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
+            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+            this.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(244)))), ((int)(((byte)(239)))), ((int)(((byte)(230)))));
+            this.ClientSize = new System.Drawing.Size(840, 480);
+            this.Controls.Add(this.panelContenedor);
+            this.Controls.Add(this.panel2);
+            this.Controls.Add(this.panel1);
+            this.Name = "frmPrincipal";
+            this.StartPosition = System.Windows.Forms.FormStartPosition.CenterScreen;
+            this.Text = "Sistema de Gestión de Cafetería";
+            this.panel1.ResumeLayout(false);
+            this.panel2.ResumeLayout(false);
+            this.panel2.PerformLayout();
+            this.panelContenedor.ResumeLayout(false);
+            ((System.ComponentModel.ISupportInitialize)(this.ptbLogoCafeteria)).EndInit();
+            this.ResumeLayout(false);
+
+        }
+
+        #endregion
+
+        private System.Windows.Forms.Panel panel1;
+        private System.Windows.Forms.Label lblLogoCafeteria;
+        private System.Windows.Forms.Panel panel2;
+        private System.Windows.Forms.Panel panelContenedor;
+        private System.Windows.Forms.Label lblTituloForm;
+        private System.Windows.Forms.Button btnVenta;
+        private System.Windows.Forms.Button btnSesionFuera;
+        private System.Windows.Forms.Button btnBarista;
+        private System.Windows.Forms.Button btnInventarioProductos;
+        private System.Windows.Forms.Button btnCierre;
+        private System.Windows.Forms.PictureBox ptbLogoCafeteria;
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\frmTicket.cs ===
+
+using System;
+using System.Data;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public partial class frmTicket : Form
+    {
+        public frmTicket(DataTable detalleCarrito, decimal totalCobrar)
+        {
+            InitializeComponent();
+            ConstruirVistaTicket(detalleCarrito, totalCobrar);
+            TemaCafeteria.AplicarTema(this);
+        }
+
+        private void ConstruirVistaTicket(DataTable detalle, decimal total)
+        {
+            rtbTicket.Clear();
+
+            // Cálculos simulados para previsualización visual
+            decimal subtotalSinIva = total / 1.13m;
+            decimal ivaCalculado = total - subtotalSinIva;
+
+            // Encabezado
+            rtbTicket.AppendText("======================================\n");
+            rtbTicket.SelectionFont = new Font("Consolas", 10, FontStyle.Bold);
+            rtbTicket.AppendText("            CAFETERÍA UTEC            \n");
+            rtbTicket.SelectionFont = new Font("Consolas", 9.5f, FontStyle.Regular);
+            rtbTicket.AppendText("     San Salvador, El Salvador        \n");
+            rtbTicket.AppendText("======================================\n");
+            rtbTicket.AppendText($"Fecha  : {DateTime.Now:dd/MM/yyyy HH:mm}\n");
+            rtbTicket.AppendText($"Orden  : #{new Random().Next(100, 999)}\n");
+            rtbTicket.AppendText("--------------------------------------\n");
+            rtbTicket.AppendText(string.Format("{0,-5} {1,-14} {2,-7} {3,6}\n", "Cant", "Producto", "Precio", "Subt"));
+            rtbTicket.AppendText("--------------------------------------\n");
+
+            // Recorrer filas recibidas desde la interfaz de ventas
+            foreach (DataRow fila in detalle.Rows)
+            {
+                string nombre = fila["Producto"].ToString();
+                if (nombre.Length > 13) nombre = nombre.Substring(0, 11) + "..";
+
+                int cant = Convert.ToInt32(fila["Cantidad"]);
+                decimal precio = Convert.ToDecimal(fila["Precio"]);
+                decimal subtotal = Convert.ToDecimal(fila["Subtotal"]);
+
+                rtbTicket.AppendText(string.Format("{0,-5} {1,-14} ${2,-6:0.00} ${3,5:0.00}\n", cant, nombre, precio, subtotal));
+            }
+
+            // Pie del ticket
+            rtbTicket.AppendText("--------------------------------------\n");
+            rtbTicket.AppendText(string.Format("{0,27} ${1,6:0.00}\n", "Subtotal:", subtotalSinIva));
+            rtbTicket.AppendText(string.Format("{0,27} ${1,6:0.00}\n", "IVA (13%):", ivaCalculado));
+            rtbTicket.AppendText("======================================\n");
+
+            // Destacar Total
+            rtbTicket.AppendText(string.Format("{0,27} ${1,6:0.00}\n", "TOTAL A PAGAR:", total));
+            rtbTicket.AppendText("======================================\n\n");
+            rtbTicket.AppendText("     ¡GRACIAS POR SU COMPRA!          \n");
+            rtbTicket.AppendText("         Vuelva Pronto                \n");
+        }
+
+        private void btnAceptar_Click(object sender, EventArgs e)
+        {
+            this.DialogResult = DialogResult.OK;
+            this.Close();
+        }
+
+        private void btnCancelar_Click(object sender, EventArgs e)
+        {
+            this.DialogResult = DialogResult.Cancel;
+            this.Close();
+        }
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\frmTicket.Designer.cs ===
+
+namespace FormCRUDB
+{
+    partial class frmTicket
+    {
+        private System.ComponentModel.IContainer components = null;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && (components != null))
+            {
+                components.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        #region Windows Form Designer generated code
+
+        private void InitializeComponent()
+        {
+            this.pnlBorderTicket = new System.Windows.Forms.Panel();
+            this.rtbTicket = new System.Windows.Forms.RichTextBox();
+            this.btnAceptar = new System.Windows.Forms.Button();
+            this.btnCancelar = new System.Windows.Forms.Button();
+            this.pnlBorderTicket.SuspendLayout();
+            this.SuspendLayout();
+            // 
+            // pnlBorderTicket
+            // 
+            this.pnlBorderTicket.BackColor = System.Drawing.Color.White;
+            this.pnlBorderTicket.Controls.Add(this.rtbTicket);
+            this.pnlBorderTicket.Location = new System.Drawing.Point(12, 12);
+            this.pnlBorderTicket.Name = "pnlBorderTicket";
+            this.pnlBorderTicket.Padding = new System.Windows.Forms.Padding(8);
+            this.pnlBorderTicket.Size = new System.Drawing.Size(340, 430);
+            this.pnlBorderTicket.TabIndex = 0;
+            // 
+            // rtbTicket
+            // 
+            this.rtbTicket.BackColor = System.Drawing.Color.White;
+            this.rtbTicket.BorderStyle = System.Windows.Forms.BorderStyle.None;
+            this.rtbTicket.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.rtbTicket.Font = new System.Drawing.Font("Consolas", 9F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.rtbTicket.Location = new System.Drawing.Point(8, 8);
+            this.rtbTicket.Name = "rtbTicket";
+            this.rtbTicket.ReadOnly = true;
+            this.rtbTicket.Size = new System.Drawing.Size(324, 414);
+            this.rtbTicket.TabIndex = 0;
+            this.rtbTicket.Text = "";
+            // 
+            // btnAceptar
+            // 
+            this.btnAceptar.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(47)))), ((int)(((byte)(49)))), ((int)(((byte)(54)))));
+            this.btnAceptar.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnAceptar.ForeColor = System.Drawing.Color.White;
+            this.btnAceptar.Location = new System.Drawing.Point(12, 465);
+            this.btnAceptar.Name = "btnAceptar";
+            this.btnAceptar.Size = new System.Drawing.Size(160, 35);
+            this.btnAceptar.TabIndex = 2;
+            this.btnAceptar.Text = "Confirmar e imprimir";
+            this.btnAceptar.UseVisualStyleBackColor = false;
+            this.btnAceptar.Click += new System.EventHandler(this.btnAceptar_Click);
+            // 
+            // btnCancelar
+            // 
+            this.btnCancelar.BackColor = System.Drawing.Color.Red;
+            this.btnCancelar.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.btnCancelar.ForeColor = System.Drawing.Color.White;
+            this.btnCancelar.Location = new System.Drawing.Point(195, 465);
+            this.btnCancelar.Name = "btnCancelar";
+            this.btnCancelar.Size = new System.Drawing.Size(160, 35);
+            this.btnCancelar.TabIndex = 3;
+            this.btnCancelar.Text = "Cancelar";
+            this.btnCancelar.UseVisualStyleBackColor = false;
+            this.btnCancelar.Click += new System.EventHandler(this.btnCancelar_Click);
+            // 
+            // frmTicket
+            // 
+            this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
+            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
+            this.ClientSize = new System.Drawing.Size(364, 521);
+            this.Controls.Add(this.btnCancelar);
+            this.Controls.Add(this.btnAceptar);
+            this.Controls.Add(this.pnlBorderTicket);
+            this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
+            this.MaximizeBox = false;
+            this.MinimizeBox = false;
+            this.Name = "frmTicket";
+            this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
+            this.Text = "Comprobante de Pago";
+            this.pnlBorderTicket.ResumeLayout(false);
+            this.ResumeLayout(false);
+        }
+
+        #endregion
+
+        private System.Windows.Forms.Panel pnlBorderTicket;
+        private System.Windows.Forms.RichTextBox rtbTicket;
+        private System.Windows.Forms.Button btnAceptar;
+        private System.Windows.Forms.Button btnCancelar;
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\Producto.cs ===
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace FormCRUDB
+{
+    public class Producto
+    {
+        // Es fundamental que todos tengan { get; set; }
+        public int Id { get; set; }
+        public string Nombre { get; set; }
+        public decimal Precio { get; set; }
+        public string Categoria { get; set; }
+        public int Cantidad { get; set; }
+    }
+}
+
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\ProductoDAL.cs ===
+
+using System;
+using System.Collections.Generic;
+using System.Data.SqlClient;
+
+namespace FormCRUDB
+{
+    public class ProductoDAL
+    {
+        // Descontar la cantidad vendida del inventario en SQL Server
+        public static bool DescontarStock(int idProducto, int cantidadVendida)
+        {
+            using (SqlConnection con = Conexion.ObtenerConexion())
+            {
+                string query = "UPDATE Productos SET Cantidad = Cantidad - @CantidadVendida WHERE Id = @Id AND Cantidad >= @CantidadVendida";
+                SqlCommand cmd = new SqlCommand(query, con);
+                cmd.Parameters.AddWithValue("@Id", idProducto);
+                cmd.Parameters.AddWithValue("@CantidadVendida", cantidadVendida);
+
+                con.Open();
+                return cmd.ExecuteNonQuery() > 0;
+            }
+        }
+        // READ: Obtener la lista completa de productos desde la BD
+        public static List<Producto> ObtenerProductos()
+        {
+            List<Producto> lista = new List<Producto>();
+
+            using (SqlConnection con = Conexion.ObtenerConexion())
+            {
+                string query = "SELECT Id, Producto, Precio, Categoria, Cantidad FROM Productos";
+                SqlCommand cmd = new SqlCommand(query, con);
+
+                con.Open();
+                SqlDataReader reader = cmd.ExecuteReader();
+
+                while (reader.Read())
+                {
+                    lista.Add(new Producto
+                    {
+                        Id = Convert.ToInt32(reader["Id"]),
+                        Nombre = reader["Producto"].ToString(),
+                        Precio = Convert.ToDecimal(reader["Precio"]),
+                        Categoria = reader["Categoria"].ToString(),
+                        Cantidad = Convert.ToInt32(reader["Cantidad"])
+                    });
+                }
+            }
+            return lista;
+        }
+
+        // CREATE: Insertar un nuevo producto
+        public static bool AgregarProducto(Producto prod)
+        {
+            using (SqlConnection con = Conexion.ObtenerConexion())
+            {
+                string query = "INSERT INTO Productos (Producto, Precio, Categoria, Cantidad) " +
+                               "VALUES (@Nombre, @Precio, @Categoria, @Cantidad)";
+
+                SqlCommand cmd = new SqlCommand(query, con);
+                cmd.Parameters.AddWithValue("@Nombre", prod.Nombre);
+                cmd.Parameters.AddWithValue("@Precio", prod.Precio);
+                cmd.Parameters.AddWithValue("@Categoria", prod.Categoria);
+                cmd.Parameters.AddWithValue("@Cantidad", prod.Cantidad);
+
+                con.Open();
+                return cmd.ExecuteNonQuery() > 0;
+            }
+        }
+
+        // UPDATE: Actualizar un producto existente
+        public static bool ModificarProducto(Producto prod)
+        {
+            using (SqlConnection con = Conexion.ObtenerConexion())
+            {
+                string query = "UPDATE Productos SET Producto=@Nombre, Precio=@Precio, Categoria=@Categoria, Cantidad=@Cantidad " +
+                               "WHERE Id=@Id";
+
+                SqlCommand cmd = new SqlCommand(query, con);
+                cmd.Parameters.AddWithValue("@Id", prod.Id);
+                cmd.Parameters.AddWithValue("@Nombre", prod.Nombre);
+                cmd.Parameters.AddWithValue("@Precio", prod.Precio);
+                cmd.Parameters.AddWithValue("@Categoria", prod.Categoria);
+                cmd.Parameters.AddWithValue("@Cantidad", prod.Cantidad);
+
+                con.Open();
+                return cmd.ExecuteNonQuery() > 0;
+            }
+        }
+
+        // DELETE: Eliminar un producto por su Id
+        public static bool EliminarProducto(int id)
+        {
+            using (SqlConnection con = Conexion.ObtenerConexion())
+            {
+                string query = "DELETE FROM Productos WHERE Id=@Id";
+
+                SqlCommand cmd = new SqlCommand(query, con);
+                cmd.Parameters.AddWithValue("@Id", id);
+
+                con.Open();
+                return cmd.ExecuteNonQuery() > 0;
+            }
+        }
+    }
+
+
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\Program.cs ===
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    internal static class Program
+    {
+        /// <summary>
+        /// Punto de entrada principal para la aplicación.
+        /// </summary>
+        [STAThread]
+        static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new frmBienvenida());
+        }
+    }
+}
+
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\SQLQueryProductosCRUD.sql ===
+
+-- 1. Crear base de datos propia para la cafeterÃ­a
+CREATE DATABASE CafeteriaDB;
+GO
+
+USE CafeteriaDB;
+GO
+
+-- 2. Crear la tabla de productos
+CREATE TABLE Productos (
+    Id INT IDENTITY(1,1) PRIMARY KEY,
+    Producto NVARCHAR(150) NOT NULL,
+    Precio DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    Categoria NVARCHAR(100) NOT NULL,
+    Cantidad INT NOT NULL DEFAULT 0
+);
+GO
+
+-- 3. Tabla Clientes
+CREATE TABLE Clientes (
+    Id_cliente INT PRIMARY KEY,
+    Nombre VARCHAR(50) NOT NULL,
+    Apellido VARCHAR(50) NOT NULL,
+    Telefono VARCHAR(20) NOT NULL,
+    Direccion VARCHAR(150) NULL
+);
+GO
+
+-- 4. Tabla Pedidos
+CREATE TABLE Pedidos (
+    Id_pedido INT PRIMARY KEY,
+    Id_cliente INT NOT NULL FOREIGN KEY REFERENCES Clientes(Id_cliente),
+    Fecha_pedido DATE NOT NULL,
+    Estado_pedido VARCHAR(20) NOT NULL
+);
+GO
+
+-- 5 Tabla Detalle_Pedido
+CREATE TABLE Detalle_Pedido (
+    Id_detalle INT PRIMARY KEY,
+    Id_pedido INT NOT NULL FOREIGN KEY REFERENCES Pedidos(Id_pedido),
+    Id_producto INT NOT NULL FOREIGN KEY REFERENCES Productos(Id),
+    Cantidad INT NOT NULL,
+    Precio_unitario DECIMAL(10,2) NOT NULL
+);
+GO
+
+-- 6 Tabla Pagos
+CREATE TABLE Pagos (
+    Id_pago INT PRIMARY KEY,
+    Id_pedido INT NOT NULL FOREIGN KEY REFERENCES Pedidos(Id_pedido),
+    Monto_pagado DECIMAL(10,2) NOT NULL,
+    Fecha_pago DATE NOT NULL,
+    Metodo_pago VARCHAR(30) NOT NULL
+);
+GO
+
+-----
+--6. Script DML: InserciÃ³n de Datos del Sistema de la CafeterÃ­a 
+----
+
+-- 1. Clientes
+INSERT INTO Clientes (Id_cliente, Nombre, Apellido, Telefono, Direccion) VALUES 
+(1, 'Maria', 'GÃ³mez', '7555-1234', 'Av. Las Flores #123'),
+(2, 'Carlos', 'Perez', '7555-5678', 'Calle Principal #45'),
+(3, 'Sofia', 'Rodriguez', '7555-9012', 'Col. Centro, Casa #8'),
+(4, 'Luis', 'Martinez', '7555-3456', 'Residencial Los Pinos #12'),
+(5, 'Elena', 'Torres', '7555-7890', 'Blvd. El Sol #78');
+GO
+
+-- 2. Productos
+INSERT INTO Productos (Id, producto, Categoria, Precio, Cantidad) VALUES 
+(1, 'CafÃ© Capuchino Gourmet 12oz', 'Bebidas Calientes', 3.50, 25),
+(2, 'Cheesecake de Frutos Rojos', 'ReposterÃ­a', 4.25, 10),
+(3, 'Sandwich Club Pollo/Aguacate', 'Snacks/Almuerzos', 5.50, 15),
+(4, 'FrappÃ© Moca Organico 16oz', 'Bebidas FrÃ­as', 4.00, 23),
+(5, 'Muffin de ArÃ¡ndanos Artesanal', 'ReposterÃ­a', 2.50, 30);
+GO
+
+-- 3. Pedidos
+INSERT INTO Pedidos (Id_pedido, Id_cliente, Fecha_pedido, Estado_pedido) VALUES 
+(1, 1, '2026-03-01', 'Entregado'),
+(2, 2, '2026-03-05', 'Pendiente'),
+(3, 3, '2026-03-10', 'Entregado'),
+(4, 4, '2026-03-12', 'Pendiente'),
+(5, 5, '2026-03-15', 'Cancelado');
+GO
+
+-- 4. Detalle_Pedido
+INSERT INTO Detalle_Pedido (Id_detalle, Id_pedido, Id_producto, Cantidad, Precio_unitario) VALUES 
+(1, 1, 1, 2, 3.50),
+(2, 1, 2, 1, 4.25),
+(3, 2, 3, 1, 5.50),
+(4, 3, 4, 2, 4.00),
+(5, 3, 5, 1, 2.50),
+(6, 4, 1, 1, 3.50),
+(7, 4, 5, 1, 2.50),
+(8, 5, 2, 2, 4.25);
+GO
+
+-- 5. Pagos
+INSERT INTO Pagos (Id_pago, Id_pedido, Monto_pagado, Fecha_pago, Metodo_pago) VALUES 
+(1, 1, 11.25, '2026-03-01', 'Tarjeta'),
+(2, 2, 3.00, '2026-03-05', 'Efectivo'),
+(3, 3, 10.50, '2026-03-10', 'Efectivo'),
+(4, 4, 4.00, '2026-03-12', 'Transferencia');
+GO
+------
+--7. VerificaciÃ³n de Carga y Registros en SQL Server 
+-------
+
+ SELECT COUNT(*) FROM Clientes;
+ SELECT COUNT(*) FROM Productos;
+ SELECT COUNT(*) FROM Pedidos;
+ SELECT COUNT(*) FROM Detalle_Pedido; 
+ SELECT COUNT(*) FROM Pagos;
+
+ --
+ --8. SoluciÃ³n de Objetos: Procedimientos Almacenados (SPs) 
+--
+
+-- SP 1 Registrar pago validando existencia del pedido
+CREATE PROCEDURE sp_RegistrarPago
+    @p_Id_pago INT,
+    @p_Id_pedido INT,
+    @p_Monto_pagado DECIMAL(10,2),
+    @p_Fecha_pago DATE,
+    @p_Metodo_pago VARCHAR(30)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    IF EXISTS (SELECT 1 FROM Pedidos WHERE Id_pedido = @p_Id_pedido)
+    BEGIN
+        INSERT INTO Pagos (Id_pago, Id_pedido, Monto_pagado, Fecha_pago, Metodo_pago)
+        VALUES (@p_Id_pago, @p_Id_pedido, @p_Monto_pagado, @p_Fecha_pago, @p_Metodo_pago);
+        PRINT 'Pago registrado correctamente en el sistema de la cafeterÃ­a.';
+    END
+    ELSE
+    BEGIN
+        RAISERROR('Error: El cÃ³digo de pedido no existe en el sistema.', 16, 1);
+    END
+END;
+GO
+
+--- Prueba SP 1 
+EXEC sp_RegistrarPago 
+    @p_Id_pago = 5, 
+    @p_Id_pedido = 2, 
+    @p_Monto_pagado = 2.50, 
+    @p_Fecha_pago = '2026-03-20', 
+    @p_Metodo_pago = 'Efectivo';
+
+-- SP 2 Obtener pedidos por cliente
+CREATE PROCEDURE sp_ObtenerPedidosPorCliente
+    @p_Id_cliente INT
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT Id_pedido, Fecha_pedido, Estado_pedido
+    FROM Pedidos
+    WHERE Id_cliente = @p_Id_cliente;
+END;
+GO
+
+---Prueba SP 2
+EXEC sp_ObtenerPedidosPorCliente @p_Id_cliente = 1;
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\TemaCafeteria.cs ===
+
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace FormCRUDB
+{
+    public static class TemaCafeteria
+    {
+        // Paleta Vintage Cafetería
+        public static readonly Color CremaFondo = Color.FromArgb(244, 239, 230);      // #F4EFE6
+        public static readonly Color CremaTarjeta = Color.FromArgb(250, 247, 242);    // #FAF7F2
+        public static readonly Color LatteLateral = Color.FromArgb(234, 224, 210);    // #EAE0D2
+        public static readonly Color CarameloActivo = Color.FromArgb(223, 199, 167);  // #DFC7A7
+        public static readonly Color EspressoOscuro = Color.FromArgb(59, 40, 30);     // #3B281E
+        public static readonly Color CafeTostado = Color.FromArgb(78, 54, 41);        // #4E3629
+        public static readonly Color CanelaBorde = Color.FromArgb(200, 185, 166);     // #C8B9A6
+        public static readonly Color TerracotaAlerta = Color.FromArgb(142, 53, 46);   // #8E352E
+        public static readonly Color TextoCrema = Color.FromArgb(248, 245, 240);      // #F8F5F0
+
+        /// <summary>
+        /// Aplica recursivamente el tema café vintage a un formulario y todos sus controles.
+        /// </summary>
+        public static void AplicarTema(Control contenedor)
+        {
+            if (contenedor is Form)
+            {
+                contenedor.BackColor = CremaFondo;
+                contenedor.ForeColor = EspressoOscuro;
+            }
+
+            foreach (Control ctrl in contenedor.Controls)
+            {
+                EstilizarControl(ctrl);
+
+                if (ctrl.HasChildren)
+                {
+                    AplicarTema(ctrl);
+                }
+            }
+        }
+
+        private static void EstilizarControl(Control ctrl)
+        {
+            if (ctrl is Panel || ctrl is GroupBox)
+            {
+                // Mantiene contraste sutil para paneles internos
+                if (ctrl.BackColor != LatteLateral && ctrl.BackColor != EspressoOscuro)
+                {
+                    ctrl.BackColor = CremaFondo;
+                }
+                ctrl.ForeColor = EspressoOscuro;
+            }
+            else if (ctrl is Label)
+            {
+                // Si el label está dentro de una barra oscura, usa texto claro; si no, marrón espresso
+                if (ctrl.Parent != null && ctrl.Parent.BackColor == EspressoOscuro)
+                {
+                    ctrl.ForeColor = TextoCrema;
+                }
+                else
+                {
+                    ctrl.ForeColor = EspressoOscuro;
+                }
+            }
+            else if (ctrl is Button)
+            {
+                Button btn = (Button)ctrl;
+                btn.FlatStyle = FlatStyle.Flat;
+                btn.FlatAppearance.BorderSize = 1;
+                btn.FlatAppearance.BorderColor = CanelaBorde;
+                btn.Cursor = Cursors.Hand;
+
+                string nombre = (btn.Name + " " + btn.Text).ToLower();
+
+                if (nombre.Contains("eliminar") || nombre.Contains("cancelar") || nombre.Contains("cerrar") || nombre.Contains("sesion"))
+                {
+                    btn.BackColor = TerracotaAlerta;
+                    btn.ForeColor = TextoCrema;
+                    btn.FlatAppearance.BorderColor = TerracotaAlerta;
+                }
+                else if (nombre.Contains("guardar") || nombre.Contains("registrar") || nombre.Contains("cobrar") || nombre.Contains("pagar") || nombre.Contains("entregado"))
+                {
+                    btn.BackColor = EspressoOscuro;
+                    btn.ForeColor = TextoCrema;
+                    btn.FlatAppearance.BorderColor = EspressoOscuro;
+                }
+                else
+                {
+                    btn.BackColor = CafeTostado;
+                    btn.ForeColor = TextoCrema;
+                    btn.FlatAppearance.BorderColor = EspressoOscuro;
+                }
+            }
+            else if (ctrl is TextBox || ctrl is NumericUpDown)
+            {
+                ctrl.BackColor = CremaTarjeta;
+                ctrl.ForeColor = EspressoOscuro;
+            }
+            else if (ctrl is ComboBox)
+            {
+                ComboBox cmb = (ComboBox)ctrl;
+                cmb.BackColor = CremaTarjeta;
+                cmb.ForeColor = EspressoOscuro;
+                cmb.FlatStyle = FlatStyle.Flat;
+            }
+            else if (ctrl is DataGridView)
+            {
+                DataGridView dgv = (DataGridView)ctrl;
+                dgv.BackgroundColor = CremaTarjeta;
+                dgv.BorderStyle = BorderStyle.FixedSingle;
+                dgv.GridColor = CanelaBorde;
+                dgv.EnableHeadersVisualStyles = false;
+
+                dgv.ColumnHeadersDefaultCellStyle.BackColor = EspressoOscuro;
+                dgv.ColumnHeadersDefaultCellStyle.ForeColor = TextoCrema;
+                dgv.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+                dgv.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+
+                dgv.DefaultCellStyle.BackColor = CremaTarjeta;
+                dgv.DefaultCellStyle.ForeColor = EspressoOscuro;
+                dgv.DefaultCellStyle.SelectionBackColor = CarameloActivo;
+                dgv.DefaultCellStyle.SelectionForeColor = EspressoOscuro;
+
+                dgv.AlternatingRowsDefaultCellStyle.BackColor = CremaFondo;
+                dgv.RowHeadersDefaultCellStyle.BackColor = LatteLateral;
+                dgv.RowHeadersDefaultCellStyle.ForeColor = EspressoOscuro;
+            }
+        }
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\VentaDAL.cs ===
+
+using System;
+using System.Data;
+using System.Data.SqlClient;
+
+namespace FormCRUDB
+{
+    public class VentaDAL
+    {
+        // Carga los clientes de la tabla Clientes para el ComboBox
+        public static DataTable ObtenerClientes()
+        {
+            DataTable dt = new DataTable();
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                string sql = "SELECT Id_cliente, Nombre + ' ' + Apellido AS NombreCompleto FROM Clientes";
+                SqlDataAdapter da = new SqlDataAdapter(sql, conn);
+                da.Fill(dt);
+            }
+            return dt;
+        }
+
+        // Guarda Pedido + Detalle_Pedido + Descuenta Stock + Ejecuta sp_RegistrarPago
+        public static int RegistrarVentaCompleta(int idCliente, DataTable detalleCarrito, decimal totalPagado, string metodoPago)
+        {
+            using (SqlConnection conn = Conexion.ObtenerConexion())
+            {
+                conn.Open();
+                SqlTransaction transaccion = conn.BeginTransaction();
+
+                try
+                {
+                    // 1. Calcular el siguiente Id_pedido (la tabla Pedidos no tiene IDENTITY)
+                    int nuevoIdPedido = ObtenerSiguienteId(conn, transaccion, "Pedidos", "Id_pedido");
+
+                    // 2. Insertar encabezado en Pedidos
+                    string sqlPedido = @"INSERT INTO Pedidos (Id_pedido, Id_cliente, Fecha_pedido, Estado_pedido)
+                                         VALUES (@Id_pedido, @Id_cliente, @Fecha_pedido, 'Pendiente')";
+                    using (SqlCommand cmdPedido = new SqlCommand(sqlPedido, conn, transaccion))
+                    {
+                        cmdPedido.Parameters.AddWithValue("@Id_pedido", nuevoIdPedido);
+                        cmdPedido.Parameters.AddWithValue("@Id_cliente", idCliente);
+                        cmdPedido.Parameters.AddWithValue("@Fecha_pedido", DateTime.Now.Date);
+                        cmdPedido.ExecuteNonQuery();
+                    }
+
+                    // 3. Insertar líneas en Detalle_Pedido y descontar stock en Productos
+                    int siguienteIdDetalle = ObtenerSiguienteId(conn, transaccion, "Detalle_Pedido", "Id_detalle");
+
+                    foreach (DataRow fila in detalleCarrito.Rows)
+                    {
+                        int idProducto = Convert.ToInt32(fila["Id"]);
+                        int cantidad = Convert.ToInt32(fila["Cantidad"]);
+                        decimal precioUnitario = Convert.ToDecimal(fila["Precio"]);
+
+                        string sqlDetalle = @"INSERT INTO Detalle_Pedido (Id_detalle, Id_pedido, Id_producto, Cantidad, Precio_unitario)
+                                              VALUES (@Id_detalle, @Id_pedido, @Id_producto, @Cantidad, @Precio_unitario)";
+                        using (SqlCommand cmdDetalle = new SqlCommand(sqlDetalle, conn, transaccion))
+                        {
+                            cmdDetalle.Parameters.AddWithValue("@Id_detalle", siguienteIdDetalle++);
+                            cmdDetalle.Parameters.AddWithValue("@Id_pedido", nuevoIdPedido);
+                            cmdDetalle.Parameters.AddWithValue("@Id_producto", idProducto);
+                            cmdDetalle.Parameters.AddWithValue("@Cantidad", cantidad);
+                            cmdDetalle.Parameters.AddWithValue("@Precio_unitario", precioUnitario);
+                            cmdDetalle.ExecuteNonQuery();
+                        }
+
+                        // Actualizar stock disponible
+                        string sqlStock = @"UPDATE Productos 
+                                            SET Cantidad = Cantidad - @Cantidad 
+                                            WHERE Id = @Id_producto AND Cantidad >= @Cantidad";
+                        using (SqlCommand cmdStock = new SqlCommand(sqlStock, conn, transaccion))
+                        {
+                            cmdStock.Parameters.AddWithValue("@Cantidad", cantidad);
+                            cmdStock.Parameters.AddWithValue("@Id_producto", idProducto);
+
+                            if (cmdStock.ExecuteNonQuery() == 0)
+                                throw new Exception($"Stock insuficiente para el producto: {fila["Producto"]}");
+                        }
+                    }
+
+                    // 4. Registrar el pago usando el Procedimiento Almacenado sp_RegistrarPago
+                    int nuevoIdPago = ObtenerSiguienteId(conn, transaccion, "Pagos", "Id_pago");
+                    using (SqlCommand cmdPago = new SqlCommand("sp_RegistrarPago", conn, transaccion))
+                    {
+                        cmdPago.CommandType = CommandType.StoredProcedure;
+                        cmdPago.Parameters.AddWithValue("@p_Id_pago", nuevoIdPago);
+                        cmdPago.Parameters.AddWithValue("@p_Id_pedido", nuevoIdPedido);
+                        cmdPago.Parameters.AddWithValue("@p_Monto_pagado", totalPagado);
+                        cmdPago.Parameters.AddWithValue("@p_Fecha_pago", DateTime.Now.Date);
+                        cmdPago.Parameters.AddWithValue("@p_Metodo_pago", metodoPago);
+                        cmdPago.ExecuteNonQuery();
+                    }
+
+                    transaccion.Commit();
+                    return nuevoIdPedido;
+                }
+                catch
+                {
+                    transaccion.Rollback();
+                    throw;
+                }
+            }
+        }
+
+        private static int ObtenerSiguienteId(SqlConnection conn, SqlTransaction tx, string tabla, string columna)
+        {
+            string sql = $"SELECT ISNULL(MAX({columna}), 0) + 1 FROM {tabla}";
+            using (SqlCommand cmd = new SqlCommand(sql, conn, tx))
+            {
+                return Convert.ToInt32(cmd.ExecuteScalar());
+            }
+        }
+    }
+}
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\Properties\AssemblyInfo.cs ===
+
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+// La información general de un ensamblado se controla mediante el siguiente 
+// conjunto de atributos. Cambie estos valores de atributo para modificar la información
+// asociada con un ensamblado.
+[assembly: AssemblyTitle("FormCRUDB")]
+[assembly: AssemblyDescription("")]
+[assembly: AssemblyConfiguration("")]
+[assembly: AssemblyCompany("")]
+[assembly: AssemblyProduct("FormCRUDB")]
+[assembly: AssemblyCopyright("Copyright ©  2026")]
+[assembly: AssemblyTrademark("")]
+[assembly: AssemblyCulture("")]
+
+// Si establece ComVisible en false, los tipos de este ensamblado no estarán visibles 
+// para los componentes COM.  Si es necesario obtener acceso a un tipo en este ensamblado desde 
+// COM, establezca el atributo ComVisible en true en este tipo.
+[assembly: ComVisible(false)]
+
+// El siguiente GUID sirve como id. de typelib si este proyecto se expone a COM.
+[assembly: Guid("f09bb73a-9dbd-4db0-9109-c1fa49f6e6e8")]
+
+// La información de versión de un ensamblado consta de los cuatro valores siguientes:
+//
+//      Versión principal
+//      Versión secundaria
+//      Número de compilación
+//      Revisión
+//
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
+
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\Properties\Resources.Designer.cs ===
+
+//------------------------------------------------------------------------------
+// <auto-generated>
+//     Este código fue generado por una herramienta.
+//     Versión de runtime: 4.0.30319.42000
+//
+//     Los cambios de este archivo pueden provocar un comportamiento inesperado y se perderán si
+//     el código se vuelve a generar.
+// </auto-generated>
+//------------------------------------------------------------------------------
+
+namespace FormCRUDB.Properties
+{
+
+
+    /// <summary>
+    ///   Clase de recurso fuertemente tipado para buscar cadenas traducidas, etc.
+    /// </summary>
+    // StronglyTypedResourceBuilder generó automáticamente esta clase
+    // a través de una herramienta como ResGen o Visual Studio.
+    // Para agregar o quitar un miembro, edite el archivo .ResX y, a continuación, vuelva a ejecutar ResGen
+    // con la opción /str o recompile su proyecto de VS.
+    [global::System.CodeDom.Compiler.GeneratedCodeAttribute("System.Resources.Tools.StronglyTypedResourceBuilder", "4.0.0.0")]
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+    [global::System.Runtime.CompilerServices.CompilerGeneratedAttribute()]
+    internal class Resources
+    {
+
+        private static global::System.Resources.ResourceManager resourceMan;
+
+        private static global::System.Globalization.CultureInfo resourceCulture;
+
+        [global::System.Diagnostics.CodeAnalysis.SuppressMessageAttribute("Microsoft.Performance", "CA1811:AvoidUncalledPrivateCode")]
+        internal Resources()
+        {
+        }
+
+        /// <summary>
+        ///   Devuelve la instancia ResourceManager almacenada en caché utilizada por esta clase.
+        /// </summary>
+        [global::System.ComponentModel.EditorBrowsableAttribute(global::System.ComponentModel.EditorBrowsableState.Advanced)]
+        internal static global::System.Resources.ResourceManager ResourceManager
+        {
+            get
+            {
+                if ((resourceMan == null))
+                {
+                    global::System.Resources.ResourceManager temp = new global::System.Resources.ResourceManager("FormCRUDB.Properties.Resources", typeof(Resources).Assembly);
+                    resourceMan = temp;
+                }
+                return resourceMan;
+            }
+        }
+
+        /// <summary>
+        ///   Invalida la propiedad CurrentUICulture del subproceso actual para todas las
+        ///   búsquedas de recursos usando esta clase de recursos fuertemente tipados.
+        /// </summary>
+        [global::System.ComponentModel.EditorBrowsableAttribute(global::System.ComponentModel.EditorBrowsableState.Advanced)]
+        internal static global::System.Globalization.CultureInfo Culture
+        {
+            get
+            {
+                return resourceCulture;
+            }
+            set
+            {
+                resourceCulture = value;
+            }
+        }
+    }
+}
+
+
+=== C:\Users\hilla\source\repos\FormCRUDB\FormCRUDB\Properties\Settings.Designer.cs ===
+
+//------------------------------------------------------------------------------
+// <auto-generated>
+//     This code was generated by a tool.
+//     Runtime Version:4.0.30319.42000
+//
+//     Changes to this file may cause incorrect behavior and will be lost if
+//     the code is regenerated.
+// </auto-generated>
+//------------------------------------------------------------------------------
+
+namespace FormCRUDB.Properties
+{
+
+
+    [global::System.Runtime.CompilerServices.CompilerGeneratedAttribute()]
+    [global::System.CodeDom.Compiler.GeneratedCodeAttribute("Microsoft.VisualStudio.Editors.SettingsDesigner.SettingsSingleFileGenerator", "11.0.0.0")]
+    internal sealed partial class Settings : global::System.Configuration.ApplicationSettingsBase
+    {
+
+        private static Settings defaultInstance = ((Settings)(global::System.Configuration.ApplicationSettingsBase.Synchronized(new Settings())));
+
+        public static Settings Default
+        {
+            get
+            {
+                return defaultInstance;
+            }
+        }
+    }
+}
+

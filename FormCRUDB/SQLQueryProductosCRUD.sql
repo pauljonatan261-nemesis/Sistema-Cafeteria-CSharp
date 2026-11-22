@@ -163,3 +163,88 @@ GO
 
 ---Prueba SP 2
 EXEC sp_ObtenerPedidosPorCliente @p_Id_cliente = 1;
+
+-- ============================================================================
+-- 1. TABLA DE USUARIOS Y ROLES (RBAC)
+-- ============================================================================
+IF OBJECT_ID('dbo.Usuarios', 'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.Usuarios (
+        Id_usuario      INT PRIMARY KEY,
+        Nombre_completo VARCHAR(100) NOT NULL,
+        Nombre_usuario  VARCHAR(50)  NOT NULL UNIQUE,
+        Password_hash   VARCHAR(255) NOT NULL, -- Formato: Base64(Salt):Base64(Hash)
+        Rol             VARCHAR(20)  NOT NULL CHECK (Rol IN ('Administrador', 'Cajero', 'Barista')),
+        Activo          BIT          NOT NULL DEFAULT 1
+    );
+END
+GO
+
+-- ============================================================================
+-- 2. DATOS INICIALES DE PRUEBA (Contraseñas hasheadas con PBKDF2 + Salt)
+--    * admin   -> Admin123!   (Rol: Administrador)
+--    * cajero  -> Cajero123!  (Rol: Cajero)
+--    * barista -> Barista123! (Rol: Barista)
+-- ============================================================================
+IF NOT EXISTS (SELECT 1 FROM dbo.Usuarios)
+BEGIN
+    INSERT INTO dbo.Usuarios (Id_usuario, Nombre_completo, Nombre_usuario, Password_hash, Rol, Activo)
+    VALUES
+    (1, 'Administrador General', 'admin',   'Q2FmZXRlcmlhU2FsdDAwMQ==:WJ5jRNMa8LjqHZvdB/RDbVIFlQCAmAc+vWjwqF1w3CU=', 'Administrador', 1),
+    (2, 'Ana López (Caja)',      'cajero',  'Q2FmZXRlcmlhU2FsdDAwMg==:wB8BYRNPatx82fSYU3EVdBh4R7Sx958nyf1BwfEGuU0=', 'Cajero',        1),
+    (3, 'Carlos Ruiz (Barra)',   'barista', 'Q2FmZXRlcmlhU2FsdDAwMw==:P++cWtzoDjJ7Pwy/doufw5GWmbCRucbcPULIEe7WNgQ=', 'Barista',       1);
+END
+GO
+
+-- ============================================================================
+-- 3. TABLA DE AUDITORÍA DE PEDIDOS
+-- ============================================================================
+IF OBJECT_ID('dbo.Bitacora_Pedidos', 'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.Bitacora_Pedidos (
+        Id_bitacora     INT IDENTITY(1,1) PRIMARY KEY,
+        Id_pedido       INT          NOT NULL FOREIGN KEY REFERENCES dbo.Pedidos(Id_pedido),
+        Estado_anterior VARCHAR(20)  NULL,     -- NULL cuando el pedido recién se crea (INSERT)
+        Estado_nuevo    VARCHAR(20)  NOT NULL,
+        Fecha_hora      DATETIME2(0) NOT NULL DEFAULT SYSDATETIME(),
+        Id_usuario      INT          NULL     FOREIGN KEY REFERENCES dbo.Usuarios(Id_usuario)
+    );
+END
+GO
+
+-- ============================================================================
+-- 4. TRIGGER DE AUDITORÍA MULTI-FILA (AFTER INSERT, UPDATE)
+-- ============================================================================
+CREATE OR ALTER TRIGGER dbo.trg_Auditoria_Pedidos
+ON dbo.Pedidos
+AFTER INSERT, UPDATE
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    -- Recupera el Id_usuario propagado desde SesionActual (C#) en esta conexión
+    DECLARE @IdUsuarioActual INT = TRY_CAST(SESSION_CONTEXT(N'IdUsuario') AS INT);
+
+    -- Inserción basada en conjuntos (soporta 1 o N filas modificadas en un mismo lote):
+    -- * Si d.Id_pedido IS NULL -> fue un INSERT (Estado_anterior = NULL)
+    -- * Si d.Estado_pedido <> i.Estado_pedido -> fue un UPDATE con cambio real de estado
+    INSERT INTO dbo.Bitacora_Pedidos (
+        Id_pedido,
+        Estado_anterior,
+        Estado_nuevo,
+        Fecha_hora,
+        Id_usuario
+    )
+    SELECT
+        i.Id_pedido,
+        d.Estado_pedido,
+        i.Estado_pedido,
+        SYSDATETIME(),
+        @IdUsuarioActual
+    FROM INSERTED i
+    LEFT JOIN DELETED d
+        ON i.Id_pedido = d.Id_pedido
+    WHERE d.Id_pedido IS NULL
+       OR ISNULL(d.Estado_pedido, '') <> ISNULL(i.Estado_pedido, '');
+END;
+GO
