@@ -60,12 +60,14 @@ namespace FormCRUDB
         {
             if (senderBtn != null && senderBtn is Button)
             {
+                // Restaura el botón anterior al color beige latte
                 if (botonActivo != null)
                 {
                     botonActivo.BackColor = TemaCafeteria.LatteLateral;
                     botonActivo.ForeColor = TemaCafeteria.EspressoOscuro;
                 }
 
+                // Ilumina el botón actual en tono caramelo tostado
                 botonActivo = (Button)senderBtn;
                 botonActivo.BackColor = TemaCafeteria.CarameloActivo;
                 botonActivo.ForeColor = TemaCafeteria.EspressoOscuro;
@@ -86,6 +88,7 @@ namespace FormCRUDB
             formularioHijo.FormBorderStyle = FormBorderStyle.None;
             formularioHijo.Dock = DockStyle.Fill;
 
+            // Aplica automáticamente toda la paleta café vintage al módulo hijo
             TemaCafeteria.AplicarTema(formularioHijo);
 
             panelContenedor.Controls.Add(formularioHijo);
